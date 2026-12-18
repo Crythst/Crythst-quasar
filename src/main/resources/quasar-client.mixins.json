@@ -1,0 +1,41 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.mikaple.crythst.mixin.client",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "AbstractSignEditScreenAccessor",
+    "AttackRangePickingMixin",
+    "AvatarRendererGravityMixin",
+    "AvatarNameTagGravityMixin",
+    "CameraGravityMixin",
+    "EntityHitboxDebugRendererMixin",
+    "EntityPickingMixin",
+    "ClientLevelClipMixin",
+    "LocalPlayerPickingMixin",
+    "ProjectileUtilPickingMixin",
+    "DebugScreenEntriesMixin",
+    "DebugScreenEntryListMixin",
+    "FrustumOffsetBoundedMixin",
+    "LevelExtractorFrustumMixin",
+    "LevelRendererOutlineInvoker",
+    "PortalCameraAccessor",
+    "PortalCaptureMixin",
+    "PortalLevelExtractorAccessor",
+    "PortalLevelRendererMixin",
+    "PortalParticleEngineAccessor",
+    "PortalParticleGroupAccessor",
+    "PortalParticleStateAccessor",
+    "PortalSectionUpdateMixin",
+    "PortalTraversalCameraMixin",
+    "PortalTraversalPacketMixin",
+    "PortalViewSettleMixin",
+    "StructureBlockOutlineMixin",
+    "StructurePickBlockMixin",
+    "StructurePlacementMixin",
+    "QuasarDebugRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

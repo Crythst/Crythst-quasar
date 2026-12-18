@@ -1,0 +1,26 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.mikaple.crythst.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "AuxiliaryMenuPositionMixin",
+    "boundary.ServerLevelBoundaryMixin",
+    "boundary.SignalGetterBoundaryMixin",
+    "ai.GroundPathNavigationMixin",
+    "ai.MobMixin",
+    "ai.PathNavigationMixin",
+    "ai.PathNavigationRegionMixin",
+    "ai.PathfindingContextMixin",
+    "ai.WalkNodeEvaluatorMixin",
+    "entity.EntityStructureCollisionMixin",
+    "explosion.ServerExplosionMixin",
+    "LivingEntityTravelMixin",
+    "LevelChunkTerrainMixin",
+    "PlayerGravityMovementMixin",
+    "ServerPlayerOpenSignMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

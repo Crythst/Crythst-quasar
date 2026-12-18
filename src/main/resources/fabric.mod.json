@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${version}",
+  "name": "${mod_name}",
+  "description": "${description}",
+  "authors": ["${mod_author}"],
+  "license": "${license}",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["io.mikaple.crythst.integration.fabric.QuasarFabric"],
+    "client": ["io.mikaple.crythst.integration.fabric.client.QuasarClient"]
+  },
+  "mixins": [
+    "quasar.mixins.json",
+    "quasar-client.mixins.json",
+    "quasar-player.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${fabric_loader_version}",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*",
+    "crythst": ">=${crythst_version}"
+  }
+}
