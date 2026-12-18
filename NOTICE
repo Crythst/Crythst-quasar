@@ -1,45 +1,6 @@
-Crythst
+Crythst Quasar
 Copyright (c) 2026 mikaple
 
-Project lineage
----------------
-Upstream: Sable (https://github.com/ryanhcode/sable), RyanHCode,
-PolyForm Shield License 1.0.0.
+Crythst Quasar is released under the MIT License; see LICENSE.
 
-Midstream: sable-port (https://github.com/LyXith/sable-port), a Minecraft 26.3
-Fabric port/adaptation of Sable, maintained by mikaple (the same author as
-Crythst), PolyForm Shield License 1.0.0. Its git history began from an imported
-2.0.3-fabric.26.3-port, not from a direct fork of ryanhcode/sable.
-
-Downstream: Crythst (this repository), maintained by mikaple, MIT License.
-
-Crythst is not a fork of, or dependency on, Sable or sable-port. The current
-engineering audit found no copied Sable/sable-port source files, comments, or
-resources. A small number of public API names, package structures,
-class/record layouts, and terms are intentionally aligned for compatibility;
-the implementations are independent. Limited generic code patterns are
-documented in docs/license-audit-2026-11-22.md.
-
-Same author does not relicense Sable-derived material in sable-port. If any
-Sable/sable-port code is introduced later, it must follow the PolyForm Shield
-terms, including required notices and the noncompete term, and cannot remain
-MIT-only.
-
-This is an engineering provenance notice, not legal advice. Consult qualified
-counsel before release. Third-party components keep their own licenses; see
-THIRD_PARTY_NOTICES.md.
-
-Special rendering
------------------
-The item/block special-rendering pieces under
-io.mikaple.crythst.client.render are adapted from EnderTech, Copyright (c) 2026
-Mikaple, the copyright holder of this repository. They are relicensed here
-under MIT together with the rest of Crythst. The original EnderTech project
-remains All-Rights-Reserved for third parties.
-
-Minecraft-derived test assets
------------------------------
-The grayscale/colorized PNGs under assets/crythst/textures/test are
-development/test fixtures derived from Minecraft assets. They are excluded
-from the distributed mod jar by build.gradle and remain subject to
-Mojang/Microsoft terms; do not redistribute them separately as Crythst assets.
+Third-party components keep their own licenses; see THIRD_PARTY_NOTICES.md.
