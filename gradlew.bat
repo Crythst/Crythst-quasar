@@ -6,14 +6,14 @@ if defined GLASEW_BIN (
   "%GLASEW_BIN%" -p "%PROJECT_DIR%" %*
   exit /b %ERRORLEVEL%
 )
+if exist "%PROJECT_DIR%gradle\glasew\glasew.exe" (
+  "%PROJECT_DIR%gradle\glasew\glasew.exe" -p "%PROJECT_DIR%" %*
+  exit /b %ERRORLEVEL%
+)
 where glasew >nul 2>nul
 if %ERRORLEVEL%==0 (
   glasew -p "%PROJECT_DIR%" %*
   exit /b %ERRORLEVEL%
 )
-if exist "/home/mikaple/Projects/glasew/target/release/glasew" (
-  "/home/mikaple/Projects/glasew/target/release/glasew" -p "%PROJECT_DIR%" %*
-  exit /b %ERRORLEVEL%
-)
-echo glasew not found. Set GLASEW_BIN or add glasew to PATH. 1>&2
+echo glasew not found. Put a binary at gradle\glasew\glasew.exe, set GLASEW_BIN, or add glasew to PATH. 1>&2
 exit /b 127

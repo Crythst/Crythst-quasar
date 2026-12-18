@@ -3,14 +3,15 @@
 # Runs glasew against the Gradle project in this directory.
 set -e
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+BUNDLED="$SCRIPT_DIR/gradle/glasew/glasew"
 if [ -n "${GLASEW_BIN:-}" ] && [ -x "$GLASEW_BIN" ]; then
   BIN="$GLASEW_BIN"
+elif [ -x "$BUNDLED" ]; then
+  BIN="$BUNDLED"
 elif command -v glasew >/dev/null 2>&1; then
   BIN="glasew"
-elif [ -x '/home/mikaple/Projects/glasew/target/release/glasew' ]; then
-  BIN='/home/mikaple/Projects/glasew/target/release/glasew'
 else
-  echo "glasew not found. Set GLASEW_BIN or add glasew to PATH." >&2
+  echo "glasew not found. Put a binary at gradle/glasew/glasew, set GLASEW_BIN, or add glasew to PATH." >&2
   exit 127
 fi
 exec "$BIN" -p "$SCRIPT_DIR" "$@"
