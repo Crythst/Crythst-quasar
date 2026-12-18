@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.SavedDataStorage;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -415,6 +416,36 @@ public final class PortalManager {
     }
 
     /**
+     * Per-level portal source for {@link PortalPhysicsRuntime}. The runtime
+     * resolves live attached planes and carrier velocities through this
+     * registry instead of keeping a duplicate portal list.
+     */
+    public static PortalPhysicsSource physicsSource(ResourceKey<Level> dimension) {
+        Objects.requireNonNull(dimension, "dimension");
+        return new PortalPhysicsSource() {
+            @Override
+            public List<Portal> portals() {
+                return PortalManager.portalsIn(dimension);
+            }
+
+            @Override
+            public PortalPlane planeOf(Portal portal) {
+                return PortalManager.planeOf(portal);
+            }
+
+            @Override
+            public PortalShape shapeOf(Portal portal) {
+                return PortalManager.shapeOf(portal);
+            }
+
+            @Override
+            public Vector3d carrierVelocity(Portal portal, Vector3dc worldPoint) {
+                return PortalManager.carrierVelocity(portal, new Vector3d(worldPoint));
+            }
+        };
+    }
+
+    /**
      * Finds the structure whose simulated origin is closest to {@code position}.
      *
      * <p>Used by {@code /crythst portal attach} when no body id is given. The
@@ -473,7 +504,22 @@ public final class PortalManager {
     }
 
     /** Removes a portal and clears any link pointing at it. */
-    public static Portal remove(String name) {        final Portal removed;
+    public static Portal remove(String name) {
+        final Portal existing;
+        synchronized (LOCK) {
+            existing = BY_NAME.get(name);
+        }
+        if (existing == null) {
+            return null;
+        }
+        // Cut straddling bodies while the portal can still resolve its live
+        // plane through the registry. This is the closing-portal behaviour
+        // ported from bullet-portal-extension.
+        final LevelPhysics physics = physicsFor(existing.dimension());
+        if (physics != null && !physics.closed()) {
+            physics.portalPhysicsRuntime().cutBodiesAtPortal(existing);
+        }
+        final Portal removed;
         synchronized (LOCK) {
             removed = BY_NAME.remove(name);
             if (removed == null) {

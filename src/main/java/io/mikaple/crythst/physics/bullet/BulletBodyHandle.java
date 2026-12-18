@@ -6,9 +6,11 @@ import com.jme3.math.Quaternion;
 import com.jme3.math.Vector3f;
 import io.mikaple.crythst.math.Aabb;
 import io.mikaple.crythst.math.Transform3d;
+import io.mikaple.crythst.physics.body.BodyDef;
 import io.mikaple.crythst.physics.body.BodyHandle;
 import io.mikaple.crythst.physics.body.BodySnapshot;
 import io.mikaple.crythst.physics.body.BodyType;
+import io.mikaple.crythst.physics.collision.CollisionFilter;
 import io.mikaple.crythst.physics.material.PhysicsMaterial;
 import io.mikaple.crythst.physics.shape.PhysicsShape;
 import org.joml.Vector3d;
@@ -25,8 +27,15 @@ public final class BulletBodyHandle implements BodyHandle {
     private PhysicsShape shape;
     private PhysicsMaterial material;
     private BodyType type;
+    private CollisionFilter filter;
     private double gravityScale;
     private Vector3d gravityOverride;
+    private double linearDamping;
+    private double angularDamping;
+    private boolean allowSleep;
+    private boolean contactResponse;
+    private Vector3d linearFactor;
+    private Vector3d angularFactor;
     private double dynamicMass;
     private boolean ccd;
     private double ccdRadius;
@@ -34,21 +43,26 @@ public final class BulletBodyHandle implements BodyHandle {
     private boolean removeRequested;
 
     BulletBodyHandle(BulletPhysicsWorld world, long id, PhysicsRigidBody body,
-                     PhysicsShape shape, PhysicsMaterial material, BodyType type,
-                     double gravityScale, Vector3d gravityOverride,
-                     boolean ccd, double ccdRadius, Object userData) {
+                     BodyDef definition) {
         this.world = world;
         this.id = id;
         this.body = body;
-        this.shape = shape;
-        this.material = material;
-        this.type = type;
-        this.gravityScale = gravityScale;
-        this.gravityOverride = gravityOverride;
+        this.shape = definition.shape();
+        this.material = definition.material();
+        this.type = definition.type();
+        this.filter = definition.filter();
+        this.gravityScale = definition.gravityScale();
+        this.gravityOverride = definition.gravityOverride();
+        this.linearDamping = definition.linearDamping();
+        this.angularDamping = definition.angularDamping();
+        this.allowSleep = definition.allowSleep();
+        this.contactResponse = definition.contactResponse();
+        this.linearFactor = definition.linearFactor();
+        this.angularFactor = definition.angularFactor();
         this.dynamicMass = body.getMass();
-        this.ccd = ccd;
-        this.ccdRadius = ccdRadius;
-        this.userData = userData;
+        this.ccd = definition.ccd();
+        this.ccdRadius = definition.ccdRadius();
+        this.userData = definition.userData();
     }
 
     public PhysicsRigidBody bulletBody() {
@@ -196,6 +210,46 @@ public final class BulletBodyHandle implements BodyHandle {
     }
 
     @Override
+    public CollisionFilter filter() {
+        return filter;
+    }
+
+    @Override
+    public double linearDamping() {
+        return linearDamping;
+    }
+
+    @Override
+    public double angularDamping() {
+        return angularDamping;
+    }
+
+    @Override
+    public boolean allowSleep() {
+        return allowSleep;
+    }
+
+    @Override
+    public boolean contactResponse() {
+        return contactResponse;
+    }
+
+    @Override
+    public Vector3d linearFactor() {
+        return new Vector3d(linearFactor);
+    }
+
+    @Override
+    public Vector3d angularFactor() {
+        return new Vector3d(angularFactor);
+    }
+
+    @Override
+    public double ccdRadius() {
+        return ccdRadius;
+    }
+
+    @Override
     public void setGravityScale(double scale) {
         this.gravityScale = scale;
         applyGravity();
@@ -240,6 +294,8 @@ public final class BulletBodyHandle implements BodyHandle {
 
     @Override
     public void setDamping(double linear, double angular) {
+        this.linearDamping = linear;
+        this.angularDamping = angular;
         body.setDamping((float) linear, (float) angular);
     }
 
@@ -313,11 +369,13 @@ public final class BulletBodyHandle implements BodyHandle {
 
     @Override
     public void setLinearFactor(Vector3dc factor) {
+        linearFactor = new Vector3d(factor);
         body.setLinearFactor(BulletConversions.toVector3f(factor, new Vector3f()));
     }
 
     @Override
     public void setAngularFactor(Vector3dc factor) {
+        angularFactor = new Vector3d(factor);
         body.setAngularFactor(BulletConversions.toVector3f(factor, new Vector3f()));
     }
 

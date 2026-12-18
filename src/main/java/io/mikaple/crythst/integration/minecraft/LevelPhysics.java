@@ -17,6 +17,8 @@ import io.mikaple.crythst.integration.minecraft.structure.StructureBlockSnapshot
 import io.mikaple.crythst.integration.minecraft.structure.split.StructureSplitter;
 import io.mikaple.crythst.physics.PhysicsEngine;
 import io.mikaple.crythst.physics.debug.ForceDebugSnapshot;
+import io.mikaple.crythst.physics.portal.PortalManager;
+import io.mikaple.crythst.physics.portal.PortalPhysicsRuntime;
 import io.mikaple.crythst.physics.structure.PhysicsStructure;
 import io.mikaple.crythst.physics.structure.StructureDef;
 import io.mikaple.crythst.physics.tick.PhysicsTimingMonitor;
@@ -53,6 +55,7 @@ public final class LevelPhysics implements AutoCloseable {
     private final PhysicsPipeline apiPipeline;
     private final StructurePhysicsRuntime structureActors;
     private final StructureAttachedEntities attachedEntities;
+    private final PortalPhysicsRuntime portalPhysics;
     private long physicsTickIndex;
 
     /**
@@ -118,6 +121,8 @@ public final class LevelPhysics implements AutoCloseable {
         this.apiPipeline = new PhysicsPipeline(this);
         this.structureActors = new StructurePhysicsRuntime(level);
         this.attachedEntities = new StructureAttachedEntities(level);
+        this.portalPhysics = new PortalPhysicsRuntime(world,
+                PortalManager.physicsSource(level.dimension()), false);
         this.world.addStepListener(new StepListener() {
             @Override
             public void beforeStep(PhysicsWorld steppedWorld, double fixedTimeStep) {
@@ -129,11 +134,15 @@ public final class LevelPhysics implements AutoCloseable {
                 for (int i = 0; i < structures.size(); i++) {
                     structureActors.runSubstep(structures.get(i), fixedTimeStep);
                 }
+                portalPhysics.beforeStep(steppedWorld, fixedTimeStep);
             }
 
             @Override
             public void afterStep(PhysicsWorld steppedWorld, double fixedTimeStep,
                                   io.mikaple.crythst.physics.world.StepStats stats) {
+                // Body traversal runs inside the same fixed step, before the
+                // public post-step event observes the final poses.
+                portalPhysics.afterStep(steppedWorld, fixedTimeStep, stats);
                 CrythstEvents.firePostPhysicsTick(new PhysicsTickEvent(
                         level, apiPipeline, fixedTimeStep, physicsTickIndex));
                 physicsTickIndex++;
@@ -155,6 +164,11 @@ public final class LevelPhysics implements AutoCloseable {
 
     public PhysicsWorld world() {
         return world;
+    }
+
+    /** Per-world rigid-body portal traversal, raycast and cutting runtime. */
+    public PortalPhysicsRuntime portalPhysicsRuntime() {
+        return portalPhysics;
     }
 
     public List<PhysicsStructure> structures() {
@@ -1136,6 +1150,7 @@ public final class LevelPhysics implements AutoCloseable {
             return;
         }
         closed = true;
+        portalPhysics.close();
         attachedEntities.clear();
         if (boundary != null) {
             boundary.clear();

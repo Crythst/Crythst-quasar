@@ -1,13 +1,6 @@
 package io.mikaple.crythst.physics.portal;
 
 import io.mikaple.crythst.Crythst;
-import io.mikaple.crythst.integration.minecraft.LevelPhysics;
-import io.mikaple.crythst.integration.minecraft.MinecraftPhysics;
-import io.mikaple.crythst.math.Transform3d;
-import io.mikaple.crythst.physics.body.BodyHandle;
-import io.mikaple.crythst.physics.body.BodyType;
-import io.mikaple.crythst.physics.structure.PhysicsStructure;
-import io.mikaple.crythst.physics.world.TerrainBody;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -18,7 +11,6 @@ import net.minecraft.world.entity.Relative;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
 import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
 import java.util.ArrayList;
@@ -30,7 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * End-of-tick portal traversal for entities, players and physics bodies.
+ * End-of-tick portal traversal for entities and players.
  *
  * <p>The pass runs after {@code MinecraftPhysics::tick} (registration order)
  * and is deliberately conservative:</p>
@@ -47,18 +39,19 @@ import java.util.concurrent.ConcurrentHashMap;
  *     crossing exits on the destination front, a back-to-front crossing exits
  *     on the destination back, both moving away from the plane;</li>
  *     <li>non-player entities receive a tiny exit-side bias along transformed
- *     motion; physics bodies keep the bounded slab test;</li>
+ *     motion;</li>
  *     <li>entities may cross dimensions via
- *     {@link Entity#teleport(TeleportTransition)}; physics bodies are skipped
- *     when a link crosses dimensions (their worlds are per-dimension).</li>
+ *     {@link Entity#teleport(TeleportTransition)};</li>
+ *     <li>rigid-body traversal inside each fixed physics step lives in
+ *     {@link PortalPhysicsRuntime}.</li>
  * </ul>
  *
  * <p>See {@code Crythst-docs/08-portals/immersive-portal.md} for the remaining limitations.</p>
  */
 public final class PortalTeleporter {
-    /** Half-thickness of the trigger slab used by physics bodies, in blocks. */
+    /** Half-thickness of the diagnostic trigger slab, in blocks. */
     public static final double PLANE_THICKNESS = 0.35;
-    /** Distance a physics body is pushed out of the destination plane. */
+    /** Default distance a physics body is pushed out of the destination plane. */
     public static final double EXIT_OFFSET = 0.6;
     /** Small front-side bias for non-player entities. */
     public static final double ENTITY_EXIT_OFFSET = 0.05;
@@ -81,8 +74,6 @@ public final class PortalTeleporter {
     private static final double MAX_CLIENT_CROSSING_DISTANCE = 2.5;
 
     private static final Map<UUID, Integer> ENTITY_READY = new ConcurrentHashMap<>();
-    private static final Map<String, Integer> BODY_READY = new ConcurrentHashMap<>();
-    private static final Map<String, BodySample> BODY_PREVIOUS = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> PLAYER_ATTEMPT_LOG = new ConcurrentHashMap<>();
     private static final long CROSSING_LOG_INTERVAL_NANOS = 1_000_000_000L;
     private static final double NEAR_PLAYER_LOG_DISTANCE_SQUARED = 16.0;
@@ -93,8 +84,6 @@ public final class PortalTeleporter {
 
     public static void clearCooldowns() {
         ENTITY_READY.clear();
-        BODY_READY.clear();
-        BODY_PREVIOUS.clear();
         PLAYER_ATTEMPT_LOG.clear();
     }
 
@@ -253,11 +242,8 @@ public final class PortalTeleporter {
 
         final int tick = server.getTickCount();
         ENTITY_READY.entrySet().removeIf(entry -> entry.getValue() <= tick);
-        BODY_READY.entrySet().removeIf(entry -> entry.getValue() <= tick);
-        BODY_PREVIOUS.entrySet().removeIf(entry -> tick - entry.getValue().tick() > 100);
 
         final Set<UUID> teleportedEntities = new HashSet<>();
-        final Set<String> teleportedBodies = new HashSet<>();
 
         for (ServerLevel level : server.getAllLevels()) {
             final List<Portal> portals = PortalManager.portalsIn(level.dimension());
@@ -342,12 +328,6 @@ public final class PortalTeleporter {
                     }
                 }
 
-                // Physics bodies can only stay inside one physics world.
-                if (!destination.dimension().equals(level.dimension())) {
-                    continue;
-                }
-                teleportBodies(level, portal, destination, entryPlane, entryShape,
-                        exitPlane, exitShape, transform, tick, teleportedBodies);
             }
         }
     }
@@ -576,117 +556,4 @@ public final class PortalTeleporter {
         entity.setOldPosAndRot();
         entity.setDeltaMovement(velocity.x, velocity.y, velocity.z);
     }
-
-    private static void teleportBodies(ServerLevel level, Portal portal, Portal destination,
-                                       PortalPlane entryPlane, PortalShape entryShape,
-                                       PortalPlane exitPlane, PortalShape exitShape,
-                                       PortalTransform transform, int tick,
-                                       Set<String> teleportedBodies) {
-        final LevelPhysics physics = MinecraftPhysics.getIfPresent(level);
-        if (physics == null || physics.closed()) {
-            return;
-        }
-
-        // The carriers themselves must never be treated as travellers: a portal
-        // carried by structure S would otherwise teleport S through itself.
-        final PortalAnchor entryAnchor = portal.anchor();
-        final PortalAnchor exitAnchor = destination.anchor();
-
-        final List<BodyHandle> bodies = List.copyOf(physics.world().bodies());
-        for (BodyHandle body : bodies) {
-            if (body.userData() instanceof TerrainBody
-                    || body.type() == BodyType.STATIC
-                    || body.removeRequested()
-                    || !body.inWorld()) {
-                continue;
-            }
-            if (entryAnchor != null && entryAnchor.matches(body.id())
-                    || exitAnchor != null && exitAnchor.matches(body.id())) {
-                continue;
-            }
-
-            final String key = level.dimension().identifier() + "#" + body.id();
-            final Vector3d centre = body.transform().position();
-            final BodySample previous = BODY_PREVIOUS.get(key);
-            BODY_PREVIOUS.put(key, new BodySample(new Vector3d(centre), tick));
-
-            final boolean crossed;
-            final boolean inside;
-            if (previous != null && tick - previous.tick() <= 2) {
-                final PortalCrossing.Crossing crossing = PortalCrossing.findCrossing(
-                        entryShape, previous.centre(), centre);
-                crossed = crossing != null;
-                inside = crossing != null && crossing.inside();
-            } else {
-                crossed = entryShape.contains(centre, PLANE_THICKNESS);
-                inside = crossed;
-            }
-            if (!crossed || !inside) {
-                continue;
-            }
-
-            if (!teleportedBodies.add(key)) {
-                continue;
-            }
-            final Integer ready = BODY_READY.get(key);
-            if (ready != null && tick < ready) {
-                teleportedBodies.remove(key);
-                continue;
-            }
-
-            final Vector3d linear = transform.transformDirection(new Vector3d(body.linearVelocity()));
-            final Vector3d angular = transform.transformDirection(new Vector3d(body.angularVelocity()));
-            // A body leaving a moving carrier inherits the exit carrier's motion,
-            // the same way an entity does.
-            final Vector3d exitCarrierVelocity = PortalManager.carrierVelocity(
-                    destination, transform.transformPoint(centre));
-            if (exitCarrierVelocity.lengthSquared() > 1.0e-6) {
-                linear.add(exitCarrierVelocity);
-            }
-            final Vector3d gravityOverride = body.gravityOverride();
-            final Vector3d transformedGravity = gravityOverride == null ? null
-                    : transform.transformDirection(gravityOverride);
-            final Vector3d push = PortalTeleportMath.exitBias(
-                    exitShape.plane(), linear, entryPlane.local(centre));
-
-            final PhysicsStructure structure = body.userData() instanceof PhysicsStructure s ? s : null;
-
-            if (structure != null) {
-                final Transform3d pose = structure.pose();
-                final Vector3d position = transform.transformPoint(pose.position())
-                        .add(new Vector3d(push).mul(EXIT_OFFSET));
-                final Quaterniond rotation = transform.transformRotation(pose.rotation());
-                structure.teleport(new Transform3d(position, rotation));
-                structure.body().setLinearVelocity(linear);
-                structure.body().setAngularVelocity(angular);
-                if (transformedGravity != null) {
-                    structure.body().setGravityOverride(transformedGravity);
-                }
-                structure.body().activate();
-                BODY_PREVIOUS.put(key, new BodySample(
-                        new Vector3d(structure.body().transform().position()), tick));
-            } else {
-                final Transform3d pose = body.transform();
-                final Vector3d position = transform.transformPoint(pose.position())
-                        .add(new Vector3d(push).mul(EXIT_OFFSET));
-                final Quaterniond rotation = transform.transformRotation(pose.rotation());
-                body.teleport(new Transform3d(position, rotation));
-                body.setLinearVelocity(linear);
-                body.setAngularVelocity(angular);
-                if (transformedGravity != null) {
-                    body.setGravityOverride(transformedGravity);
-                }
-                body.activate();
-                BODY_PREVIOUS.put(key, new BodySample(
-                        new Vector3d(body.transform().position()), tick));
-            }
-
-            BODY_READY.put(key, tick + COOLDOWN_TICKS);
-        }
-    }
-
-    private record BodySample(Vector3d centre, int tick) {
-    }
-
-
 }

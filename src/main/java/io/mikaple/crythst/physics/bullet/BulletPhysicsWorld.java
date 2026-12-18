@@ -162,10 +162,7 @@ public final class BulletPhysicsWorld implements PhysicsWorld {
         final float mass = (float) definition.effectiveMass();
         final PhysicsRigidBody body = new PhysicsRigidBody(collisionShape, mass);
         final long id = nextBodyId++;
-        final BulletBodyHandle handle = new BulletBodyHandle(this, id, body, definition.shape(),
-                definition.material(), definition.type(), definition.gravityScale(),
-                definition.gravityOverride(), definition.ccd(), definition.ccdRadius(),
-                definition.userData());
+        final BulletBodyHandle handle = new BulletBodyHandle(this, id, body, definition);
 
         body.setUserObject(handle);
         body.setPhysicsLocation(BulletConversions.toLocal(definition.transform().position(), origin, new Vector3f()));

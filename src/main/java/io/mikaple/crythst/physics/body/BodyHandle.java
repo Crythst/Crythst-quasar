@@ -50,6 +50,38 @@ public interface BodyHandle {
 
     void setMaterial(PhysicsMaterial material);
 
+    /**
+     * Collision group/mask pair currently used by this body. Backends that do
+     * not support filtering return {@link CollisionFilter#DEFAULT}.
+     */
+    default io.mikaple.crythst.physics.collision.CollisionFilter filter() {
+        return io.mikaple.crythst.physics.collision.CollisionFilter.DEFAULT;
+    }
+
+    default double linearDamping() {
+        return 0.0;
+    }
+
+    default double angularDamping() {
+        return 0.0;
+    }
+
+    default boolean allowSleep() {
+        return true;
+    }
+
+    default boolean contactResponse() {
+        return true;
+    }
+
+    default org.joml.Vector3d linearFactor() {
+        return new org.joml.Vector3d(1.0, 1.0, 1.0);
+    }
+
+    default org.joml.Vector3d angularFactor() {
+        return new org.joml.Vector3d(1.0, 1.0, 1.0);
+    }
+
     void setGravityScale(double scale);
 
     double gravityScale();
@@ -102,6 +134,14 @@ public interface BodyHandle {
     void setCcd(boolean enabled, double sweptSphereRadius);
 
     boolean ccd();
+
+    /**
+     * Swept-sphere radius configured for CCD, or a non-positive value when the
+     * backend derives it from the shape.
+     */
+    default double ccdRadius() {
+        return -1.0;
+    }
 
     boolean removeRequested();
 
