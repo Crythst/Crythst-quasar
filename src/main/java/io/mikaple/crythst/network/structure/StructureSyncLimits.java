@@ -13,7 +13,7 @@ package io.mikaple.crythst.network.structure;
  */
 public final class StructureSyncLimits {
     /** Wire format version. Bump when any payload layout changes. */
-    public static final int PROTOCOL_VERSION = 3;
+    public static final int PROTOCOL_VERSION = 4;
 
     /** Maximum block-entity entries retained per structure. */
     public static final int MAX_BLOCK_ENTITY_ENTRIES = 4_096;

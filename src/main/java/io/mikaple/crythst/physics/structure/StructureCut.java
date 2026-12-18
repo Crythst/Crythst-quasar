@@ -52,8 +52,12 @@ public record StructureCut(Vector3d origin, Vector3d normal, boolean keepPositiv
         return keeps(point.x(), point.y(), point.z());
     }
 
-    /** True when the unit voxel cube intersects the cutting plane. */
+    /**
+     * True when the cutting plane passes through the interior of the unit
+     * voxel cube. A plane lying exactly on a cell face does not cut that cell.
+     */
     public boolean cutsCell(int x, int y, int z) {
+        final double eps = 1.0e-7;
         boolean positive = false;
         boolean negative = false;
         for (int corner = 0; corner < 8; corner++) {
@@ -63,10 +67,10 @@ public record StructureCut(Vector3d origin, Vector3d normal, boolean keepPositiv
             final double d = (cx - origin.x) * normal.x
                     + (cy - origin.y) * normal.y
                     + (cz - origin.z) * normal.z;
-            if (d >= 0.0) {
+            if (d > eps) {
                 positive = true;
             }
-            if (d <= 0.0) {
+            if (d < -eps) {
                 negative = true;
             }
         }

@@ -547,8 +547,13 @@ public final class PortalPhysicsRuntime implements StepListener, AutoCloseable {
         return world.createBody(builder.build());
     }
 
-    private static boolean sectionOverlapsPortal(PortalPlane plane, PortalShape opening,
-                                                 List<Vector3d> sectionWorld) {
+    /**
+     * Returns whether a convex section (world-space points on the portal
+     * plane) overlaps the portal's opening shape. Used by both raw body cuts
+     * and structure-level cuts.
+     */
+    public static boolean sectionOverlapsPortal(PortalPlane plane, PortalShape opening,
+                                                List<Vector3d> sectionWorld) {
         if (sectionWorld.isEmpty()) {
             return false;
         }

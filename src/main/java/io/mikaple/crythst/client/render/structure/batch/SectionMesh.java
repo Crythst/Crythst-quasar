@@ -39,11 +39,10 @@ import java.util.Arrays;
  * solid block centre. Vertex AO is baked into the colour at build time and
  * therefore costs nothing per frame.</p>
  *
- * <p>The {@link SubmitNodeCollector.CustomGeometryRenderer} is created once per
- * mesh and reuses this instance's {@code frameLight} field, so the per-frame
- * path does not allocate a lambda per batch. The mesh is submitted at most once
- * per frame on the render thread, which is why mutating the field immediately
- * before {@code submitCustomGeometry} is safe.</p>
+ * <p>Each view binds its own {@link LightedRenderer} to a mesh, so the main
+ * view and a portal destination view can submit the same cached mesh with
+ * different camera-relative fallback lights. The renderer holds no state on
+ * the shared mesh.</p>
  */
 final class SectionMesh {
     private static final Direction[] DIRECTIONS = Direction.values();
@@ -84,11 +83,9 @@ final class SectionMesh {
     private float[] rotatedPositions;
     private final float[] cachedRotation = new float[9];
     private boolean cachedTransform;
-    private final SubmitNodeCollector.CustomGeometryRenderer renderer = this::render;
     private float[] normalPalette = new float[18];
     private float[] frameNormals = new float[18];
     private int normalCount;
-    private int frameLight;
 
     private SectionMesh(BlockGeometry.Layer layer, float[] positions, float[] uvs,
                         int[] colors, byte[] lightEmission, short[] normalIndex, int vertexCount) {
@@ -299,9 +296,6 @@ final class SectionMesh {
         return vertexCount;
     }
 
-    void setFrameLight(int frameLight) {
-        this.frameLight = frameLight;
-    }
 
     /**
      * Updates the per-quad lightmap cache. Sampling happens at the world cell
@@ -360,8 +354,31 @@ final class SectionMesh {
         return ((frame + quad) & LIGHT_REFRESH_MASK) == 0L;
     }
 
-    SubmitNodeCollector.CustomGeometryRenderer renderer() {
-        return renderer;
+    LightedRenderer newRenderer() {
+        return new LightedRenderer(this);
+    }
+
+    /**
+     * Per-view geometry renderer binding one fallback light to a shared mesh.
+     * A view keeps one instance per mesh so the light can be set immediately
+     * before submission without sharing mutable state with other views.
+     */
+    static final class LightedRenderer implements SubmitNodeCollector.CustomGeometryRenderer {
+        private final SectionMesh mesh;
+        private int fallbackLight;
+
+        private LightedRenderer(SectionMesh mesh) {
+            this.mesh = mesh;
+        }
+
+        void setFallbackLight(int fallbackLight) {
+            this.fallbackLight = fallbackLight;
+        }
+
+        @Override
+        public void render(PoseStack.Pose pose, VertexConsumer consumer) {
+            mesh.render(pose, consumer, fallbackLight);
+        }
     }
 
     /**
@@ -477,11 +494,10 @@ final class SectionMesh {
         return normalCount++;
     }
 
-    private void render(PoseStack.Pose pose, VertexConsumer consumer) {
+    private void render(PoseStack.Pose pose, VertexConsumer consumer, int fallbackLight) {
         final Matrix4f transform = pose.pose();
         final Matrix3f normalMatrix = pose.normal();
         final Vector3f normal = scratchNormal;
-        final int fallbackLight = frameLight;
 
         // Rotate the small normal palette once; vertices then only index it.
         final float[] palette = normalPalette;

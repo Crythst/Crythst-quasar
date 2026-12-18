@@ -1,6 +1,7 @@
 package io.mikaple.crythst.mixin.client;
 
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
+import io.mikaple.crythst.client.render.RenderFrameClock;
 import io.mikaple.crythst.client.render.portal.PortalRenderManager;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
@@ -33,6 +34,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(LevelExtractor.class)
 public abstract class PortalCaptureMixin {
+    /**
+     * Captures one render-frame timestamp before the main extraction and the
+     * portal destination extraction sample structure poses. A nested portal
+     * extraction re-enters {@code extract} and must keep the outer frame time.
+     */
+    @Inject(method = "extract", at = @At("HEAD"))
+    private void crythst$beginRenderFrame(DeltaTracker deltaTracker, Camera camera,
+                                          float worldPartialTicks, CallbackInfo ci) {
+        if (!PortalRenderManager.isDestinationExtracting()) {
+            RenderFrameClock.beginFrame();
+        }
+    }
+
     @Inject(method = "extract", at = @At("RETURN"))
     private void crythst$extractPortalDestinations(DeltaTracker deltaTracker, Camera camera,
                                                    float worldPartialTicks, CallbackInfo ci) {

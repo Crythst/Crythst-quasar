@@ -3,6 +3,7 @@ package io.mikaple.crythst.client.render.structure;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import io.mikaple.crythst.Crythst;
+import io.mikaple.crythst.client.render.RenderFrameClock;
 import io.mikaple.crythst.integration.fabric.CrythstFabric;
 import io.mikaple.crythst.integration.fabric.client.ClientPhysicsView;
 import io.mikaple.crythst.integration.fabric.client.StructureBlockRenderer;
@@ -175,7 +176,7 @@ public final class RealStructureBlockRenderer {
         // Sample the timestamped pose timeline at one frame time for every
         // structure. Server ticks are not phase-locked to the client partial
         // tick, so the old alpha-based sample could jump mid-frame.
-        final long frameNanos = System.nanoTime();
+        final long frameNanos = RenderFrameClock.frameNanos();
         final List<PhysicsStructure> structures = ClientPhysicsView.structures();
         final List<FallbackBox> fallback = new ArrayList<>();
         final PoseStack pose = new PoseStack();

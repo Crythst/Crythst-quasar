@@ -36,7 +36,16 @@ public record StructurePosePayload(long syncId, List<PoseUpdate> updates) implem
         }
     }
 
-    public record PoseUpdate(long bodyId, Transform3d pose) {
+    /**
+     * One body pose update. {@code discontinuity} marks a teleport or other
+     * pose jump that must snap on the client instead of being interpolated,
+     * even when it is shorter than the generic teleport threshold.
+     */
+    public record PoseUpdate(long bodyId, Transform3d pose, boolean discontinuity) {
+        public PoseUpdate(long bodyId, Transform3d pose) {
+            this(bodyId, pose, false);
+        }
+
         public PoseUpdate {
             if (bodyId < 0L) {
                 throw new IllegalArgumentException("bodyId must be non-negative: " + bodyId);
@@ -50,6 +59,7 @@ public record StructurePosePayload(long syncId, List<PoseUpdate> updates) implem
         buf.writeVarInt(payload.updates().size());
         for (PoseUpdate update : payload.updates()) {
             buf.writeVarLong(update.bodyId());
+            buf.writeBoolean(update.discontinuity());
             StructureSnapshotCodec.writePose(buf, update.pose());
         }
     }
@@ -69,7 +79,8 @@ public record StructurePosePayload(long syncId, List<PoseUpdate> updates) implem
             if (bodyId < 0L) {
                 throw new DecoderException("Invalid body id " + bodyId);
             }
-            updates.add(new PoseUpdate(bodyId, StructureSnapshotCodec.readPose(buf)));
+            final boolean discontinuity = buf.readBoolean();
+            updates.add(new PoseUpdate(bodyId, StructureSnapshotCodec.readPose(buf), discontinuity));
         }
         try {
             return new StructurePosePayload(syncId, updates);

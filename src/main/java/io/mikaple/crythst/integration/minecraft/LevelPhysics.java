@@ -22,6 +22,7 @@ import io.mikaple.crythst.physics.portal.Portal;
 import io.mikaple.crythst.physics.portal.PortalManager;
 import io.mikaple.crythst.physics.portal.PortalPlane;
 import io.mikaple.crythst.physics.portal.PortalPhysicsRuntime;
+import io.mikaple.crythst.physics.portal.PortalShape;
 import io.mikaple.crythst.physics.structure.PhysicsStructure;
 import io.mikaple.crythst.physics.structure.StructureCut;
 import io.mikaple.crythst.physics.structure.StructureDef;
@@ -311,6 +312,7 @@ public final class LevelPhysics implements AutoCloseable {
             return List.of();
         }
         final PortalPlane worldPlane = PortalManager.planeOf(portal);
+        final PortalShape opening = PortalManager.shapeOf(portal);
         final List<PhysicsStructure> created = new ArrayList<>();
         for (PhysicsStructure original : List.copyOf(structures)) {
             if (original.closed() || original.cut() != null) {
@@ -325,6 +327,10 @@ public final class LevelPhysics implements AutoCloseable {
             if (!intersectsBounds(positive, bounds)) {
                 continue;
             }
+            if (opening != null && !structureSectionOverlapsPortal(
+                    original.volume(), pose, scale, worldPlane, opening, positive, bounds)) {
+                continue;
+            }
             final StructureCut negative = positive.opposite();
             final VoxelColliderData posCol = VoxelColliderBuilder.buildClipped(
                     original.volume(), original.definition().colliderOptions(),
@@ -334,16 +340,18 @@ public final class LevelPhysics implements AutoCloseable {
                     StructureBlockHooks.colliderHooks(original, original.volume()), negative);
             final boolean keepPos = posCol.mass() > 0.0 && !posCol.isEmpty();
             final boolean keepNeg = negCol.mass() > 0.0 && !negCol.isEmpty();
-            if (!keepPos && !keepNeg) {
+            if (!keepPos || !keepNeg) {
                 continue;
             }
             final List<PhysicsStructure> pieces = new ArrayList<>(2);
             try {
                 if (keepPos) {
-                    pieces.add(createCutStructure(original, original.definition().withCut(positive)));
+                    pieces.add(createCutStructure(original,
+                            original.definition().withPose(pose).withCut(positive)));
                 }
                 if (keepNeg) {
-                    pieces.add(createCutStructure(original, original.definition().withCut(negative)));
+                    pieces.add(createCutStructure(original,
+                            original.definition().withPose(pose).withCut(negative)));
                 }
             } catch (RuntimeException error) {
                 Crythst.LOGGER.warn("Could not cut structure body #{} at portal; keeping original",
@@ -354,6 +362,7 @@ public final class LevelPhysics implements AutoCloseable {
                 }
                 continue;
             }
+            final Vector3d originalCenter = new Vector3d(original.body().transform().position());
             final Vector3d linear = original.body().linearVelocity();
             final Vector3d angular = original.body().angularVelocity();
             final double gravityScale = original.body().gravityScale();
@@ -361,7 +370,12 @@ public final class LevelPhysics implements AutoCloseable {
             for (PhysicsStructure piece : pieces) {
                 StructureBlockStates.copy(original, piece);
                 StructureBlockEntityData.put(piece, StructureBlockEntityData.get(original));
-                piece.body().setLinearVelocity(linear);
+                // The cut changes the centre of mass. Preserve the rigid
+                // motion at the piece's own centre, not the parent's.
+                final Vector3d lever = new Vector3d(piece.body().transform().position())
+                        .sub(originalCenter);
+                piece.body().setLinearVelocity(new Vector3d(linear)
+                        .add(new Vector3d(angular).cross(lever)));
                 piece.body().setAngularVelocity(angular);
                 piece.body().setGravityScale(gravityScale);
                 if (gravityOverride == null) {
@@ -373,6 +387,7 @@ public final class LevelPhysics implements AutoCloseable {
                 piece.body().activate();
                 captureSnapshotNow(piece);
             }
+            PortalManager.retargetCarrier(original, pieces);
             removeStructure(original);
             StructureBlockStates.clear(original);
             StructureBlockEntityData.remove(original);
@@ -401,7 +416,102 @@ public final class LevelPhysics implements AutoCloseable {
         return kept && rejected;
     }
 
+    private static final int[][] CELL_EDGES = {
+            {0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7},
+            {0, 4}, {1, 5}, {2, 6}, {3, 7}
+    };
+
+    /**
+     * Exact broad-phase refinement for structure cuts: at least one solid
+     * voxel's cross-section on the portal plane must overlap the opening.
+     * Without this, closing a portal cuts every structure the infinite plane
+     * happens to touch, even far outside the portal frame.
+     */
+    private static boolean structureSectionOverlapsPortal(VoxelVolume volume, Transform3d pose,
+                                                           double scale, PortalPlane plane,
+                                                           PortalShape opening, StructureCut cut,
+                                                           IntBounds3 bounds) {
+        final double eps = 1.0e-7;
+        final Vector3d corner = new Vector3d();
+        for (int y = bounds.minY(); y < bounds.maxY(); y++) {
+            for (int z = bounds.minZ(); z < bounds.maxZ(); z++) {
+                for (int x = bounds.minX(); x < bounds.maxX(); x++) {
+                    if (!volume.isSolid(x, y, z)) {
+                        continue;
+                    }
+                    final double[] dist = new double[8];
+                    double min = Double.POSITIVE_INFINITY;
+                    double max = Double.NEGATIVE_INFINITY;
+                    for (int i = 0; i < 8; i++) {
+                        corner.set(x + ((i & 1) == 0 ? 0.0 : 1.0),
+                                y + ((i & 2) == 0 ? 0.0 : 1.0),
+                                z + ((i & 4) == 0 ? 0.0 : 1.0));
+                        dist[i] = cut.signedDistance(corner);
+                        min = Math.min(min, dist[i]);
+                        max = Math.max(max, dist[i]);
+                    }
+                    if (min > eps || max < -eps) {
+                        continue;
+                    }
+                    final List<double[]> localPoints = new ArrayList<>(8);
+                    for (int i = 0; i < 8; i++) {
+                        if (Math.abs(dist[i]) <= eps) {
+                            addUniquePoint(localPoints, new double[]{
+                                    x + ((i & 1) == 0 ? 0.0 : 1.0),
+                                    y + ((i & 2) == 0 ? 0.0 : 1.0),
+                                    z + ((i & 4) == 0 ? 0.0 : 1.0)});
+                        }
+                    }
+                    for (int[] edge : CELL_EDGES) {
+                        final int a = edge[0], b = edge[1];
+                        final double da = dist[a];
+                        final double db = dist[b];
+                        if (Math.abs(da) <= eps || Math.abs(db) <= eps
+                                || (da > 0.0) == (db > 0.0)) {
+                            continue;
+                        }
+                        final double t = da / (da - db);
+                        final double ax = x + ((a & 1) == 0 ? 0.0 : 1.0);
+                        final double ay = y + ((a & 2) == 0 ? 0.0 : 1.0);
+                        final double az = z + ((a & 4) == 0 ? 0.0 : 1.0);
+                        final double bx = x + ((b & 1) == 0 ? 0.0 : 1.0);
+                        final double by = y + ((b & 2) == 0 ? 0.0 : 1.0);
+                        final double bz = z + ((b & 4) == 0 ? 0.0 : 1.0);
+                        addUniquePoint(localPoints, new double[]{
+                                ax + (bx - ax) * t, ay + (by - ay) * t,
+                                az + (bz - az) * t});
+                    }
+                    if (localPoints.isEmpty()) {
+                        continue;
+                    }
+                    final List<Vector3d> worldPoints = new ArrayList<>(localPoints.size());
+                    for (double[] p : localPoints) {
+                        worldPoints.add(pose.transformPoint(new Vector3d(
+                                p[0] * scale, p[1] * scale, p[2] * scale)));
+                    }
+                    if (PortalPhysicsRuntime.sectionOverlapsPortal(
+                            plane, opening, worldPoints)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void addUniquePoint(List<double[]> points, double[] point) {
+        for (double[] existing : points) {
+            if (Math.abs(existing[0] - point[0]) < 1.0e-8
+                    && Math.abs(existing[1] - point[1]) < 1.0e-8
+                    && Math.abs(existing[2] - point[2]) < 1.0e-8) {
+                return;
+            }
+        }
+        points.add(point);
+    }
+
     public void removeStructure(PhysicsStructure structure) {
+        PortalManager.detachCarrier(structure);
         structure.invalidateBlockEntityActors();
         structureActors.forget(structure);
         // Remove joints explicitly before the body/region disappears. The
@@ -977,6 +1087,7 @@ public final class LevelPhysics implements AutoCloseable {
         }
         clearSubLevel();
         for (PhysicsStructure structure : structures) {
+            PortalManager.detachCarrier(structure);
             structure.invalidateBlockEntityActors();
             structure.close();
         }

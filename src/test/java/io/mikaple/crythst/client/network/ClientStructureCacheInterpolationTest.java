@@ -59,6 +59,31 @@ class ClientStructureCacheInterpolationTest {
     }
 
     @Test
+    void flaggedDiscontinuitySnapsShortPortalTeleport() {
+        applySnapshotAt(poseX(0.0), 0L);
+        applyPoseAt(poseRotatedAt(5.0, Math.toRadians(30.0)), TICK, true);
+
+        assertEquals(5.0, ClientStructureCache.interpolatedPose(1L, TICK)
+                .position().x, 1.0e-9);
+        assertEquals(5.0, ClientStructureCache.interpolatedPose(1L, TICK + TICK / 2)
+                .position().x, 1.0e-9,
+                "a portal traversal flag must snap instead of sliding through space");
+    }
+
+    @Test
+    void unflaggedShortMovementStillInterpolates() {
+        applySnapshotAt(poseX(0.0), 0L);
+        applyPoseAt(poseX(2.0), TICK, false);
+
+        assertEquals(0.0, ClientStructureCache.interpolatedPose(1L, TICK)
+                .position().x, 1.0e-9);
+        assertEquals(1.0, ClientStructureCache.interpolatedPose(1L, TICK + TICK / 2)
+                .position().x, 1.0e-9);
+        assertEquals(2.0, ClientStructureCache.interpolatedPose(1L, 2 * TICK)
+                .position().x, 1.0e-9);
+    }
+
+    @Test
     void removalDropsTheTimeline() {
         applySnapshotAt(poseX(0.0), 0L);
         applyPoseAt(poseX(1.0), TICK);
@@ -80,11 +105,20 @@ class ClientStructureCacheInterpolationTest {
     }
 
     private static void applyPoseAt(Transform3d pose, long nanos) {
+        applyPoseAt(pose, nanos, false);
+    }
+
+    private static void applyPoseAt(Transform3d pose, long nanos, boolean discontinuity) {
         ClientStructureCache.applyPose(new StructurePosePayload(1L, List.of(
-                new StructurePosePayload.PoseUpdate(1L, pose))), nanos);
+                new StructurePosePayload.PoseUpdate(1L, pose, discontinuity))), nanos);
     }
 
     private static Transform3d poseX(double x) {
         return Transform3d.of(new Vector3d(x, 0.0, 0.0));
+    }
+
+    private static Transform3d poseRotatedAt(double x, double yaw) {
+        return Transform3d.of(new Vector3d(x, 0.0, 0.0),
+                new org.joml.Quaterniond().rotateY(yaw));
     }
 }

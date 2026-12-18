@@ -2,6 +2,7 @@ package io.mikaple.crythst.client.render.portal;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import io.mikaple.crythst.client.render.RenderFrameClock;
 import io.mikaple.crythst.physics.portal.PortalSnapshot;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelSubmitContext;
 import net.minecraft.client.Minecraft;
@@ -42,7 +43,7 @@ final class PortalSurfaceRenderer {
         if (minecraft.level == null) {
             return;
         }
-        final List<PortalSnapshot> snapshots = PortalClientCache.effective(System.nanoTime());
+        final List<PortalSnapshot> snapshots = PortalClientCache.effective(RenderFrameClock.frameNanos());
         if (snapshots.isEmpty()) {
             return;
         }

@@ -2,6 +2,7 @@ package io.mikaple.crythst.client.render.portal;
 
 import io.mikaple.crythst.physics.portal.PortalPlane;
 import io.mikaple.crythst.physics.portal.PortalShape;
+import io.mikaple.crythst.client.render.RenderFrameClock;
 import io.mikaple.crythst.physics.portal.PortalSnapshot;
 import io.mikaple.crythst.math.Aabb;
 import net.minecraft.client.Minecraft;
@@ -69,7 +70,7 @@ public final class PortalDebugGizmos {
             return;
         }
         final Vec3 camera = minecraft.gameRenderer.mainCamera().position();
-        final List<PortalSnapshot> snapshots = PortalClientCache.effective(System.nanoTime());
+        final List<PortalSnapshot> snapshots = PortalClientCache.effective(RenderFrameClock.frameNanos());
         if (snapshots.isEmpty()) {
             return;
         }

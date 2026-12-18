@@ -97,6 +97,24 @@ public final class StructureDef {
         return cut;
     }
 
+    /** Copy of this definition with a different initial pose. */
+    public StructureDef withPose(Transform3d newPose) {
+        Objects.requireNonNull(newPose, "pose");
+        final Builder builder = new Builder(volume);
+        builder.pose = newPose;
+        builder.type = type;
+        builder.material = material;
+        builder.filter = filter;
+        builder.colliderOptions = colliderOptions;
+        builder.massScale = massScale;
+        builder.linearDamping = linearDamping;
+        builder.angularDamping = angularDamping;
+        builder.ccd = ccd;
+        builder.userData = userData;
+        builder.cut = cut;
+        return builder.build();
+    }
+
     /** Copy of this definition with a different clip cut. */
     public StructureDef withCut(StructureCut newCut) {
         final Builder builder = new Builder(volume);

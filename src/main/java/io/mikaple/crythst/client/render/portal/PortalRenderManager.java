@@ -6,6 +6,9 @@ import com.mojang.blaze3d.resource.ResourceHandle;
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.mikaple.crythst.Crythst;
 import io.mikaple.crythst.client.render.RenderApiClient;
+import io.mikaple.crythst.client.render.RenderFrameClock;
+import io.mikaple.crythst.physics.portal.PortalPlane;
+import io.mikaple.crythst.physics.portal.PortalShape;
 import io.mikaple.crythst.physics.portal.PortalSnapshot;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
@@ -26,6 +29,7 @@ import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Vector2dc;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 
@@ -86,6 +90,8 @@ public final class PortalRenderManager {
     private volatile double lastExtractMillis;
     private volatile double lastPassMillis;
     private long lastExtractStartNanos;
+    /** Shared render-frame timestamp used for portal pose sampling this frame. */
+    private long lastExtractFrameNanos;
     private long lastSuccessfulExtractNanos;
     private Vec3 lastCameraPosition;
     private float lastCameraYaw;
@@ -94,7 +100,8 @@ public final class PortalRenderManager {
     private static volatile PortalRenderStats stats = PortalRenderStats.EMPTY;
 
     /** A destination extraction held over from an earlier frame. */
-    private record CachedDestination(PortalVisibility.Result result, long nanos) {
+    private record CachedDestination(PortalVisibility.Result result, long nanos,
+                                     PortalViewCacheKey key) {
     }
 
     private PortalRenderManager() {
@@ -194,6 +201,7 @@ public final class PortalRenderManager {
 
     private void extractFrame(Camera camera, DeltaTracker deltaTracker, float partialTick) {
         lastExtractStartNanos = System.nanoTime();
+        lastExtractFrameNanos = RenderFrameClock.frameNanos();
         final Minecraft minecraft = Minecraft.getInstance();
         final ClientLevel level = minecraft.level;
         final GameRenderer gameRenderer = minecraft.gameRenderer;
@@ -207,7 +215,9 @@ public final class PortalRenderManager {
             return;
         }
         final CameraRenderState mainCamera = mainState.cameraRenderState;
-        final List<PortalSnapshot> snapshots = PortalClientCache.effective(lastExtractStartNanos);
+        final long portalRevision = PortalClientCache.revision();
+        final List<PortalSnapshot> snapshots =
+                PortalClientCache.effective(lastExtractFrameNanos);
         if (snapshots.isEmpty()) {
             layers = List.of();
             lastVisiblePortals = 0;
@@ -254,7 +264,7 @@ public final class PortalRenderManager {
         roots.sort(Comparator.comparingDouble(
                 portal -> portal.plane().distanceSquared(cameraPosition)));
 
-        final long now = lastExtractStartNanos;
+        final long now = lastExtractFrameNanos;
         final long imageAge = lastSuccessfulExtractNanos == 0L
                 ? Long.MAX_VALUE : Math.max(0L, now - lastSuccessfulExtractNanos);
         final boolean poseDirty = cameraOrPortalPoseChanged(mainCamera, roots);
@@ -288,10 +298,14 @@ public final class PortalRenderManager {
             final PortalVisibility.Result destination;
             if (extractedState.ready()) {
                 destination = extractedState;
-                lastReady.put(portal.id(),
-                        new CachedDestination(extractedState, lastExtractStartNanos));
+                lastReady.put(portal.id(), new CachedDestination(
+                        extractedState, lastExtractFrameNanos,
+                        PortalViewCacheKey.of(portal, mainCamera.pos.x, mainCamera.pos.y,
+                                mainCamera.pos.z, mainCamera.yRot, mainCamera.xRot,
+                                portalRevision)));
             } else {
-                destination = reusable(portal, extractedState.failureReason());
+                destination = reusable(portal, extractedState.failureReason(),
+                        mainCamera, portalRevision);
                 if (destination == null) {
                     traceBlind(portal, cameraPosition,
                             "no destination: " + extractedState.failureReason());
@@ -386,30 +400,67 @@ public final class PortalRenderManager {
         return true;
     }
 
-    /** Cheap structural signature for moving carriers and edited portal lists. */
-    private static long portalSignature(List<PortalSnapshot> portals) {
+    /**
+     * Structural signature for moving carriers and edited portal lists. It
+     * covers everything that changes the extracted destination view: both
+     * planes (including right/up basis), both shape outlines, the link and the
+     * destination plane/shape.
+     */
+    static long portalSignature(List<PortalSnapshot> portals) {
         long hash = 0x9E3779B97F4A7C15L;
         for (PortalSnapshot portal : portals) {
-            hash = 31L * hash + portal.id().getMostSignificantBits();
-            hash = 31L * hash + portal.id().getLeastSignificantBits();
+            hash = mixUuid(hash, portal.id());
+            hash = mixUuid(hash, portal.linkedPortalId());
             hash = mixPlane(hash, portal.plane());
+            hash = mixShape(hash, portal.shape());
             hash = mixPlane(hash, portal.destinationPlane());
+            hash = mixShape(hash, portal.destinationShape());
         }
         return hash;
     }
 
-    private static long mixPlane(long hash, io.mikaple.crythst.physics.portal.PortalPlane plane) {
+    private static long mixUuid(long hash, UUID id) {
+        if (id == null) {
+            return 31L * hash;
+        }
+        hash = 31L * hash + id.getMostSignificantBits();
+        hash = 31L * hash + id.getLeastSignificantBits();
+        return hash;
+    }
+
+    private static long mixShape(long hash, PortalShape shape) {
+        if (shape == null) {
+            return 31L * hash;
+        }
+        final List<Vector2dc> outline = List.copyOf(shape.outline());
+        hash = 31L * hash + outline.size();
+        for (Vector2dc point : outline) {
+            hash = 31L * hash + Double.doubleToLongBits(point.x());
+            hash = 31L * hash + Double.doubleToLongBits(point.y());
+        }
+        return hash;
+    }
+
+    private static long mixPlane(long hash, PortalPlane plane) {
         if (plane == null) {
-            return hash;
+            return 31L * hash;
         }
         final Vector3d origin = plane.origin();
         final Vector3d normal = plane.normal();
+        final Vector3d right = plane.right();
+        final Vector3d up = plane.up();
         hash = 31L * hash + Double.doubleToLongBits(origin.x);
         hash = 31L * hash + Double.doubleToLongBits(origin.y);
         hash = 31L * hash + Double.doubleToLongBits(origin.z);
         hash = 31L * hash + Double.doubleToLongBits(normal.x);
         hash = 31L * hash + Double.doubleToLongBits(normal.y);
         hash = 31L * hash + Double.doubleToLongBits(normal.z);
+        hash = 31L * hash + Double.doubleToLongBits(right.x);
+        hash = 31L * hash + Double.doubleToLongBits(right.y);
+        hash = 31L * hash + Double.doubleToLongBits(right.z);
+        hash = 31L * hash + Double.doubleToLongBits(up.x);
+        hash = 31L * hash + Double.doubleToLongBits(up.y);
+        hash = 31L * hash + Double.doubleToLongBits(up.z);
         hash = 31L * hash + Double.doubleToLongBits(plane.width());
         hash = 31L * hash + Double.doubleToLongBits(plane.height());
         return hash;
@@ -434,14 +485,19 @@ public final class PortalRenderManager {
      * {@link PortalCaptureSettings#MAX_INTERVAL_NANOS} the entry is dropped so a
      * portal that really lost its destination stops being drawn.</p>
      */
-    private PortalVisibility.Result reusable(PortalSnapshot portal, String reason) {
+    private PortalVisibility.Result reusable(PortalSnapshot portal, String reason,
+                                             CameraRenderState mainCamera,
+                                             long portalRevision) {
         final CachedDestination cached = lastReady.get(portal.id());
         if (cached == null) {
             PortalRenderDiagnostics.skipped(portal, reason);
             return null;
         }
-        final long age = lastExtractStartNanos - cached.nanos();
-        if (age < 0L || age > PortalCaptureSettings.MAX_INTERVAL_NANOS) {
+        final long age = lastExtractFrameNanos - cached.nanos();
+        if (age < 0L || age > PortalCaptureSettings.MAX_INTERVAL_NANOS
+                || !cached.key().matches(portal,
+                mainCamera.pos.x, mainCamera.pos.y, mainCamera.pos.z,
+                mainCamera.yRot, mainCamera.xRot, portalRevision)) {
             lastReady.remove(portal.id());
             PortalRenderDiagnostics.skipped(portal, reason);
             return null;
@@ -499,7 +555,7 @@ public final class PortalRenderManager {
      */
     private void pruneReady() {
         lastReady.values().removeIf(
-                cached -> lastExtractStartNanos - cached.nanos()
+                cached -> lastExtractFrameNanos - cached.nanos()
                         > PortalCaptureSettings.MAX_INTERVAL_NANOS);
     }
 
@@ -517,7 +573,7 @@ public final class PortalRenderManager {
         final Vector3d parentPosition = new Vector3d(
                 parentCamera.pos.x, parentCamera.pos.y, parentCamera.pos.z);
         final Set<UUID> ancestors = Set.of(parent.id());
-        for (PortalSnapshot portal : PortalClientCache.effective(lastExtractStartNanos)) {
+        for (PortalSnapshot portal : PortalClientCache.effective(lastExtractFrameNanos)) {
             if (rendered.contains(portal.id())
                     || !portal.dimension().equals(level.dimension())
                     || !portal.viewableIn(level.dimension())) {

@@ -94,7 +94,7 @@ class StructurePayloadCodecTest {
                 new StructurePosePayload.PoseUpdate(1L, Transform3d.of(new Vector3d(1, 2, 3))),
                 new StructurePosePayload.PoseUpdate(9001L, Transform3d.of(
                         new Vector3d(-4.5, 0.0, 8.25),
-                        new Quaterniond().rotateZ(Math.toRadians(45.0))))));
+                        new Quaterniond().rotateZ(Math.toRadians(45.0))), true)));
 
         final StructurePosePayload decoded = roundTrip(StructurePosePayload.STREAM_CODEC, payload);
 
@@ -102,6 +102,9 @@ class StructurePayloadCodecTest {
         assertEquals(2, decoded.updates().size());
         assertEquals(1L, decoded.updates().get(0).bodyId());
         assertEquals(9001L, decoded.updates().get(1).bodyId());
+        assertTrue(decoded.updates().get(1).discontinuity(),
+                "discontinuity flag must survive the wire");
+        assertTrue(!decoded.updates().get(0).discontinuity());
         assertEquals(-4.5, decoded.updates().get(1).pose().position().x, 1.0e-12);
         assertEquals(8.25, decoded.updates().get(1).pose().position().z, 1.0e-12);
     }

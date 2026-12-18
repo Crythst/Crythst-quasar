@@ -5,11 +5,13 @@ import io.mikaple.crythst.client.network.ClientBlockEntity;
 import io.mikaple.crythst.client.network.ClientBlockEntitySnapshot;
 import io.mikaple.crythst.client.network.ClientStructureCache;
 import io.mikaple.crythst.client.network.ClientStructureSnapshot;
+import io.mikaple.crythst.client.render.RenderFrameClock;
 import io.mikaple.crythst.client.render.structure.selection.StructureOutlineTransform;
 import io.mikaple.crythst.integration.fabric.client.ClientPhysicsView;
 import io.mikaple.crythst.integration.minecraft.structure.StructureBlockSnapshots;
 import io.mikaple.crythst.math.Transform3d;
 import io.mikaple.crythst.physics.structure.PhysicsStructure;
+import io.mikaple.crythst.physics.structure.StructureCut;
 import io.mikaple.crythst.physics.structure.StructureRenderState;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelSubmitContext;
@@ -35,6 +37,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -100,7 +103,7 @@ public final class StructureBlockEntityRenderer {
         dispatcher.prepare(camera);
         final float partialTick = minecraft.getDeltaTracker()
                 .getGameTimeDeltaPartialTick(false);
-        final long now = System.nanoTime();
+        final long now = RenderFrameClock.frameNanos();
         final Set<Long> live = new HashSet<>();
 
         // Singleplayer / integrated server: live render states plus the
@@ -125,15 +128,17 @@ public final class StructureBlockEntityRenderer {
                 openCounts.put(pack(entry.getKey().getX(), entry.getKey().getY(), entry.getKey().getZ()),
                         entry.getValue());
             }
+            final StructureCut cut = snapshot.cut();
             Cached cached = CACHE.get(bodyId);
             if (cached == null
                     || cached.geometryRevision != snapshot.revision()
-                    || cached.blockEntityRevision != snapshot.blockEntityRevision()) {
-                cached = buildLocal(level, render, snapshot, openCounts);
+                    || cached.blockEntityRevision != snapshot.blockEntityRevision()
+                    || !Objects.equals(cached.cut, cut)) {
+                cached = buildLocal(level, render, snapshot, openCounts, cut);
                 CACHE.put(bodyId, cached);
             } else if (!cached.openCounts.equals(openCounts)) {
                 cached = new Cached(cached.geometryRevision, cached.blockEntityRevision,
-                        Map.copyOf(openCounts), cached.entries);
+                        cached.cut, Map.copyOf(openCounts), cached.entries);
                 CACHE.put(bodyId, cached);
             }
             submit(cached, render.pose(), render.blockScale(), cameraPos,
@@ -159,15 +164,17 @@ public final class StructureBlockEntityRenderer {
             for (ClientBlockEntity entry : blockEntities.entries()) {
                 openCounts.put(entry.packedPos(), entry.openCount());
             }
+            final StructureCut cut = network.cut();
             Cached cached = CACHE.get(bodyId);
             if (cached == null
                     || cached.geometryRevision != network.geometryRevision()
-                    || cached.blockEntityRevision != blockEntities.dataRevision()) {
-                cached = buildNetwork(level, network, blockEntities, openCounts);
+                    || cached.blockEntityRevision != blockEntities.dataRevision()
+                    || !Objects.equals(cached.cut, cut)) {
+                cached = buildNetwork(level, network, blockEntities, openCounts, cut);
                 CACHE.put(bodyId, cached);
             } else if (!cached.openCounts.equals(openCounts)) {
                 cached = new Cached(cached.geometryRevision, cached.blockEntityRevision,
-                        Map.copyOf(openCounts), cached.entries);
+                        cached.cut, Map.copyOf(openCounts), cached.entries);
                 CACHE.put(bodyId, cached);
             }
             final Transform3d pose = ClientStructureCache.interpolatedPose(bodyId, now);
@@ -238,13 +245,16 @@ public final class StructureBlockEntityRenderer {
 
     private static Cached buildLocal(ClientLevel level, StructureRenderState render,
                                      StructureBlockSnapshots.Snapshot snapshot,
-                                     Map<Long, Integer> openCounts) {
+                                     Map<Long, Integer> openCounts, StructureCut cut) {
         final List<Entry> entries = new ArrayList<>();
         for (Map.Entry<BlockPos, CompoundTag> data : snapshot.blockEntities().entrySet()) {
             final BlockPos local = data.getKey();
             final int voxelX = snapshot.minX() + local.getX();
             final int voxelY = snapshot.minY() + local.getY();
             final int voxelZ = snapshot.minZ() + local.getZ();
+            if (!isVisibleUnderCut(cut, voxelX, voxelY, voxelZ)) {
+                continue;
+            }
             final BlockState state = snapshot.stateAt(voxelX, voxelY, voxelZ);
             if (!acceptsBlockEntity(state)) {
                 continue;
@@ -256,13 +266,13 @@ public final class StructureBlockEntityRenderer {
                 entries.add(entry);
             }
         }
-        return new Cached(snapshot.revision(), snapshot.blockEntityRevision(),
+        return new Cached(snapshot.revision(), snapshot.blockEntityRevision(), cut,
                 Map.copyOf(openCounts), List.copyOf(entries));
     }
 
     private static Cached buildNetwork(ClientLevel level, ClientStructureSnapshot snapshot,
                                        ClientBlockEntitySnapshot blockEntities,
-                                       Map<Long, Integer> openCounts) {
+                                       Map<Long, Integer> openCounts, StructureCut cut) {
         final List<Entry> entries = new ArrayList<>();
         for (ClientBlockEntity data : blockEntities.entries()) {
             final int localX = data.x();
@@ -271,6 +281,9 @@ public final class StructureBlockEntityRenderer {
             final int voxelX = snapshot.bounds().minX() + localX;
             final int voxelY = snapshot.bounds().minY() + localY;
             final int voxelZ = snapshot.bounds().minZ() + localZ;
+            if (!isVisibleUnderCut(cut, voxelX, voxelY, voxelZ)) {
+                continue;
+            }
             final BlockState state = snapshot.blockStateAt(voxelX, voxelY, voxelZ);
             if (!acceptsBlockEntity(state)) {
                 continue;
@@ -282,8 +295,21 @@ public final class StructureBlockEntityRenderer {
                 entries.add(entry);
             }
         }
-        return new Cached(snapshot.geometryRevision(), blockEntities.dataRevision(),
+        return new Cached(snapshot.geometryRevision(), blockEntities.dataRevision(), cut,
                 Map.copyOf(openCounts), List.copyOf(entries));
+    }
+
+    /**
+     * Block entities cannot be partially clipped, so a cell sliced by the cut
+     * plane is skipped entirely instead of being drawn as a full block on both
+     * cut pieces. Cells wholly on the kept side keep their block entity.
+     */
+    private static boolean isVisibleUnderCut(StructureCut cut, int voxelX, int voxelY, int voxelZ) {
+        if (cut == null) {
+            return true;
+        }
+        return !cut.cutsCell(voxelX, voxelY, voxelZ)
+                && cut.keeps(voxelX + 0.5, voxelY + 0.5, voxelZ + 0.5);
     }
 
     private static boolean acceptsBlockEntity(BlockState state) {
@@ -365,6 +391,7 @@ public final class StructureBlockEntityRenderer {
     }
 
     private record Cached(long geometryRevision, long blockEntityRevision,
+                          StructureCut cut,
                           Map<Long, Integer> openCounts,
                           List<Entry> entries) {
     }

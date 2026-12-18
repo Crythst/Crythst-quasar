@@ -8,6 +8,7 @@ import io.mikaple.crythst.client.render.block.SpecialBlockLight;
 import io.mikaple.crythst.client.render.block.SpecialBlockRenderContext;
 import io.mikaple.crythst.client.render.block.SpecialBlockRenderer;
 import io.mikaple.crythst.client.render.block.SpecialBlockRenderers;
+import io.mikaple.crythst.client.render.RenderFrameClock;
 import io.mikaple.crythst.client.render.light.StructureLightOccluder;
 import io.mikaple.crythst.client.render.structure.RealStructureBlockRenderer;
 import io.mikaple.crythst.integration.fabric.CrythstFabric;
@@ -45,6 +46,7 @@ import org.joml.Vector3d;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -122,40 +124,132 @@ public final class BatchedStructureRenderer {
     private static final double DEFAULT_RENDER_DISTANCE = 512.0;
 
     private static final AtomicBoolean REGISTERED = new AtomicBoolean();
-    private static final PoseStack FRAME_POSE = new PoseStack();
-    private static final Vector3d SCRATCH = new Vector3d();
-
-    private static final List<StructureBatchCache.Section> OPAQUE = new ArrayList<>();
-    private static final List<StructureBatchCache.Section> TRANSLUCENT = new ArrayList<>();
-    private static final List<StructureBatchCache.Section> FALLBACK_SECTIONS = new ArrayList<>();
-    private static final List<StructureBatchCache.Section> SPECIAL_SECTIONS = new ArrayList<>();
-    private static final List<StructureRenderState> FALLBACK_BODIES = new ArrayList<>();
-    private static final List<CutStructureRenderer.View> CUT_VIEWS = new ArrayList<>();
-    /** Reused per-frame so large structure lists do not allocate a new set. */
-    private static final Set<Long> SERVER_BODY_IDS = new HashSet<>();
     private static final NetworkStructureSource NETWORK = new NetworkStructureSource();
     private static final StructurePoseMonitor POSE_MONITOR = new StructurePoseMonitor();
-    private static final Comparator<StructureBatchCache.Section> NEAR_FIRST =
-            Comparator.comparingDouble(section -> section.frameDistanceSq);
-    private static final Comparator<StructureBatchCache.Section> FAR_FIRST = NEAR_FIRST.reversed();
+    /** Main view state; portal destination views borrow a separate state. */
+    private static final ViewState MAIN_VIEW = new ViewState();
+    private static final ViewState PORTAL_VIEW = new ViewState();
+    private static boolean portalViewActive;
+    private static final Comparator<StructureBatchCache.SectionView> NEAR_FIRST =
+            Comparator.comparingDouble(view -> view.distanceSq);
+    private static final Comparator<StructureBatchCache.SectionView> FAR_FIRST =
+            NEAR_FIRST.reversed();
 
     private static volatile boolean enabled = true;
     private static volatile double renderDistance = DEFAULT_RENDER_DISTANCE;
     private static volatile BatchStats stats = BatchStats.EMPTY;
 
-    private static long mainFrameNanos;
-    private static int submittedBatches;
-    private static long submittedVertices;
-    private static int culledSections;
-    private static int culledByDistance;
-    private static int culledByFrustum;
-    private static int culledByOcclusion;
-    private static boolean occlusionCullingActive;
-    private static int fallbackBlocks;
-    private static int fallbackBodies;
-    private static int specialBlocks;
-
     private BatchedStructureRenderer() {
+    }
+
+    /**
+     * Per-view scratch buffers, counters and frame state. The main view and a
+     * portal destination view never share these, so one view's collection,
+     * sorting, culling counts or lighting cannot corrupt the other.
+     */
+    private static final class ViewState {
+        final List<StructureBatchCache.SectionView> opaque = new ArrayList<>();
+        final List<StructureBatchCache.SectionView> translucent = new ArrayList<>();
+        final List<StructureBatchCache.SectionView> fallbackSections = new ArrayList<>();
+        final List<StructureBatchCache.SectionView> specialSections = new ArrayList<>();
+        final List<StructureRenderState> fallbackBodyStates = new ArrayList<>();
+        final List<CutStructureRenderer.View> cutViews = new ArrayList<>();
+        final Set<Long> serverBodyIds = new HashSet<>();
+        final IdentityHashMap<StructureBatchCache.Body, StructureBatchCache.Frame> frames =
+                new IdentityHashMap<>();
+        final List<StructureBatchCache.SectionView> sectionPool = new ArrayList<>();
+        final IdentityHashMap<SectionMesh, SectionMesh.LightedRenderer> renderers =
+                new IdentityHashMap<>();
+        final PoseStack framePose = new PoseStack();
+        final Vector3d scratch = new Vector3d();
+        final int[] lightBudget = new int[1];
+        int sectionPoolUsed;
+        long frameNanos;
+        long buildBudget;
+        int submittedBatches;
+        long submittedVertices;
+        int culledSections;
+        int culledByDistance;
+        int culledByFrustum;
+        int culledByOcclusion;
+        boolean occlusionCullingActive;
+        int fallbackBlocks;
+        int fallbackBodies;
+        int specialBlocks;
+
+        void reset(long frameNanos) {
+            this.frameNanos = frameNanos;
+            opaque.clear();
+            translucent.clear();
+            fallbackSections.clear();
+            specialSections.clear();
+            fallbackBodyStates.clear();
+            cutViews.clear();
+            serverBodyIds.clear();
+            frames.clear();
+            renderers.clear();
+            sectionPoolUsed = 0;
+            buildBudget = MAX_BUILD_VERTICES_PER_FRAME;
+            lightBudget[0] = MAX_FACE_LIGHT_SAMPLES_PER_FRAME;
+            submittedBatches = 0;
+            submittedVertices = 0L;
+            culledSections = 0;
+            culledByDistance = 0;
+            culledByFrustum = 0;
+            culledByOcclusion = 0;
+            occlusionCullingActive = false;
+            fallbackBlocks = 0;
+            fallbackBodies = 0;
+            specialBlocks = 0;
+        }
+
+        StructureBatchCache.Frame frame(StructureBatchCache.Body body) {
+            StructureBatchCache.Frame frame = frames.get(body);
+            if (frame == null) {
+                frame = new StructureBatchCache.Frame(body);
+                frames.put(body, frame);
+            }
+            return frame;
+        }
+
+        StructureBatchCache.SectionView sectionView(StructureBatchCache.Section section,
+                                                   StructureBatchCache.Frame frame) {
+            final StructureBatchCache.SectionView view;
+            if (sectionPoolUsed < sectionPool.size()) {
+                view = sectionPool.get(sectionPoolUsed);
+            } else {
+                view = new StructureBatchCache.SectionView();
+                sectionPool.add(view);
+            }
+            sectionPoolUsed++;
+            view.begin(section, frame);
+            return view;
+        }
+
+        SectionMesh.LightedRenderer renderer(SectionMesh mesh) {
+            SectionMesh.LightedRenderer renderer = renderers.get(mesh);
+            if (renderer == null) {
+                renderer = mesh.newRenderer();
+                renderers.put(mesh, renderer);
+            }
+            return renderer;
+        }
+    }
+
+    private static ViewState acquirePortalView() {
+        if (portalViewActive) {
+            // Reentrant portal pass: allocate an independent state rather than
+            // clobbering the outer portal view.
+            return new ViewState();
+        }
+        portalViewActive = true;
+        return PORTAL_VIEW;
+    }
+
+    private static void releasePortalView(ViewState view) {
+        if (view == PORTAL_VIEW) {
+            portalViewActive = false;
+        }
     }
 
     /**
@@ -319,44 +413,42 @@ public final class BatchedStructureRenderer {
         }
 
         final ResourceKey<Level> dimension = client.level.dimension();
-        final long frameStart = System.nanoTime();
-        // Structure poses are published on the server tick boundary and network
-        // poses arrive at ~20 Hz. Sampling them with the client partial tick
-        // makes the mesh jump whenever a server update lands mid-client-tick,
-        // so both the local and network paths use the same timestamped,
-        // one-tick-delayed frame time instead.
+        // One timestamp per render frame, shared by the main view, portal
+        // destination views and portal plane sampling.
+        final long frameNanos = RenderFrameClock.frameNanos();
+        final ViewState view;
         if (mainView) {
-            mainFrameNanos = frameStart;
-            POSE_MONITOR.beginFrame(mainFrameNanos);
+            view = MAIN_VIEW;
+            view.reset(frameNanos);
+            // Structure poses are published on the server tick boundary and
+            // network poses arrive at ~20 Hz. Sampling them with the client
+            // partial tick makes the mesh jump whenever a server update lands
+            // mid-client-tick, so both the local and network paths use the same
+            // timestamped, one-tick-delayed frame time instead.
+            POSE_MONITOR.beginFrame(frameNanos);
             StructureBatchCache.beginFrame(dimension);
             NETWORK.beginFrame();
+        } else {
+            view = acquirePortalView();
+            view.reset(frameNanos);
         }
-        final long frameNanos = mainFrameNanos == 0L ? frameStart : mainFrameNanos;
+        try {
+            submitView(client, dimension, camera, collector, mainView, view, frameNanos);
+        } finally {
+            if (!mainView) {
+                releasePortalView(view);
+            }
+        }
+    }
+
+    private static void submitView(Minecraft client, ResourceKey<Level> dimension,
+                                   CameraRenderState camera, SubmitNodeCollector collector,
+                                   boolean mainView, ViewState view, long frameNanos) {
+        final long frameStart = System.nanoTime();
         final float alpha = client.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         final List<PhysicsStructure> structures = ClientPhysicsView.structures();
-        final Set<Long> serverBodyIds = SERVER_BODY_IDS;
-        serverBodyIds.clear();
-
-        OPAQUE.clear();
-        TRANSLUCENT.clear();
-        FALLBACK_SECTIONS.clear();
-        SPECIAL_SECTIONS.clear();
-        FALLBACK_BODIES.clear();
-        CUT_VIEWS.clear();
-        submittedBatches = 0;
-        submittedVertices = 0L;
-        culledSections = 0;
-        culledByDistance = 0;
-        culledByFrustum = 0;
-        culledByOcclusion = 0;
-        occlusionCullingActive = false;
-        fallbackBlocks = 0;
-        fallbackBodies = 0;
-        specialBlocks = 0;
-
+        final Set<Long> serverBodyIds = view.serverBodyIds;
         final double maxDistanceSq = renderDistance * renderDistance;
-        long buildBudget = MAX_BUILD_VERTICES_PER_FRAME;
-        final int[] lightBudget = {MAX_FACE_LIGHT_SAMPLES_PER_FRAME};
         final long buildStart = System.nanoTime();
 
         // Singleplayer/unintegrated path: live physics render states plus the
@@ -372,13 +464,13 @@ public final class BatchedStructureRenderer {
                     StructureBlockSnapshots.get(dimension, state.bodyId());
             if (structure.cut() != null) {
                 if (snapshot != null && snapshot.nonAirBlocks() > 0) {
-                    CUT_VIEWS.add(new CutStructureRenderer.View(
+                    view.cutViews.add(new CutStructureRenderer.View(
                             StructureBatchSnapshots.fromServer(snapshot), state.pose(),
                             state.blockScale(), camera));
                 } else {
                     final ClientStructureSnapshot network = ClientStructureCache.get(state.bodyId());
                     if (network != null && network.nonAirBlocks() > 0) {
-                        CUT_VIEWS.add(new CutStructureRenderer.View(
+                        view.cutViews.add(new CutStructureRenderer.View(
                                 StructureBatchSnapshots.fromClient(network), state.pose(),
                                 network.blockScale(), camera));
                     }
@@ -402,19 +494,20 @@ public final class BatchedStructureRenderer {
                         continue;
                     }
                     final StructureBatchCache.Body body = StructureBatchCache.getOrCreate(
-                            dimension, geometry, state.pose(), blockScale);
-                    body.beginFrame(state.pose(), blockScale, camera);
+                            dimension, geometry, blockScale);
+                    final StructureBatchCache.Frame frame = view.frame(body);
+                    frame.begin(state.pose(), blockScale, camera);
 
-                    if (buildBudget > 0L) {
-                        buildBudget -= StructureBatchCache.buildPending(body, buildBudget);
+                    if (view.buildBudget > 0L) {
+                        view.buildBudget -= StructureBatchCache.buildPending(body, view.buildBudget);
                     }
-                    collectSections(body, camera, maxDistanceSq);
+                    collectSections(view, body, frame, camera, maxDistanceSq);
                     continue;
                 }
                 if (isVisible(camera, state.aabb(),
                         bodyFrustumMargin(state.blockScale()))
-                        && FALLBACK_BODIES.size() < MAX_FALLBACK_BODIES) {
-                    FALLBACK_BODIES.add(state);
+                        && view.fallbackBodyStates.size() < MAX_FALLBACK_BODIES) {
+                    view.fallbackBodyStates.add(state);
                 }
                 continue;
             }
@@ -431,13 +524,14 @@ public final class BatchedStructureRenderer {
             }
 
             final StructureBatchCache.Body body = StructureBatchCache.getOrCreate(
-                    dimension, geometry, state.pose(), blockScale);
-            body.beginFrame(state.pose(), blockScale, camera);
+                    dimension, geometry, blockScale);
+            final StructureBatchCache.Frame frame = view.frame(body);
+            frame.begin(state.pose(), blockScale, camera);
 
-            if (buildBudget > 0L) {
-                buildBudget -= StructureBatchCache.buildPending(body, buildBudget);
+            if (view.buildBudget > 0L) {
+                view.buildBudget -= StructureBatchCache.buildPending(body, view.buildBudget);
             }
-            collectSections(body, camera, maxDistanceSq);
+            collectSections(view, body, frame, camera, maxDistanceSq);
         }
 
         // Multiplayer path: snapshots received from the server. Structures that
@@ -452,7 +546,7 @@ public final class BatchedStructureRenderer {
             final Transform3d pose = ClientStructureCache.interpolatedPose(
                     network.bodyId(), frameNanos);
             if (network.cut() != null) {
-                CUT_VIEWS.add(new CutStructureRenderer.View(geometry, pose,
+                view.cutViews.add(new CutStructureRenderer.View(geometry, pose,
                         network.blockScale(), camera));
                 continue;
             }
@@ -466,13 +560,14 @@ public final class BatchedStructureRenderer {
             }
 
             final StructureBatchCache.Body body = StructureBatchCache.getOrCreate(
-                    dimension, geometry, pose, blockScale);
-            body.beginFrame(pose, blockScale, camera);
+                    dimension, geometry, blockScale);
+            final StructureBatchCache.Frame frame = view.frame(body);
+            frame.begin(pose, blockScale, camera);
 
-            if (buildBudget > 0L) {
-                buildBudget -= StructureBatchCache.buildPending(body, buildBudget);
+            if (view.buildBudget > 0L) {
+                view.buildBudget -= StructureBatchCache.buildPending(body, view.buildBudget);
             }
-            collectSections(body, camera, maxDistanceSq);
+            collectSections(view, body, frame, camera, maxDistanceSq);
         }
 
         final long buildEnd = System.nanoTime();
@@ -483,56 +578,58 @@ public final class BatchedStructureRenderer {
         // Opaque/cutout: near-to-far improves early depth rejection. The
         // translucent pass writes depth, so it must be sorted far-to-near or a
         // near section can hide every translucent section behind it.
-        OPAQUE.sort(NEAR_FIRST);
-        for (StructureBatchCache.Section section : OPAQUE) {
-            if (submittedBatches >= MAX_BATCHES_PER_FRAME) {
+        view.opaque.sort(NEAR_FIRST);
+        for (StructureBatchCache.SectionView section : view.opaque) {
+            if (view.submittedBatches >= MAX_BATCHES_PER_FRAME) {
                 break;
             }
-            submitOpaque(section, collector, client.level, lightBudget);
+            submitOpaque(view, section, collector, client.level, view.lightBudget);
         }
 
-        TRANSLUCENT.sort(FAR_FIRST);
-        for (StructureBatchCache.Section section : TRANSLUCENT) {
-            if (submittedBatches >= MAX_BATCHES_PER_FRAME) {
+        view.translucent.sort(FAR_FIRST);
+        for (StructureBatchCache.SectionView section : view.translucent) {
+            if (view.submittedBatches >= MAX_BATCHES_PER_FRAME) {
                 break;
             }
-            submitTranslucent(section, collector, client.level, lightBudget);
+            submitTranslucent(view, section, collector, client.level, view.lightBudget);
         }
 
-        if (!FALLBACK_SECTIONS.isEmpty()) {
-            FALLBACK_SECTIONS.sort(NEAR_FIRST);
+        if (!view.fallbackSections.isEmpty()) {
+            view.fallbackSections.sort(NEAR_FIRST);
             int remaining = MAX_FALLBACK_BLOCKS_PER_FRAME;
-            for (StructureBatchCache.Section section : FALLBACK_SECTIONS) {
+            for (StructureBatchCache.SectionView section : view.fallbackSections) {
                 if (remaining <= 0) {
                     break;
                 }
-                final int submitted = submitFallbackSection(section, collector, remaining);
+                final int submitted = submitFallbackSection(
+                        view, section, collector, remaining);
                 remaining -= submitted;
-                fallbackBlocks += submitted;
+                view.fallbackBlocks += submitted;
             }
         }
 
-        if (!SPECIAL_SECTIONS.isEmpty()) {
-            SPECIAL_SECTIONS.sort(NEAR_FIRST);
-            specialBlocks += submitSpecialSections(client.level, camera, collector, alpha);
+        if (!view.specialSections.isEmpty()) {
+            view.specialSections.sort(NEAR_FIRST);
+            view.specialBlocks += submitSpecialSections(
+                    view, client.level, camera, collector, alpha);
         }
 
-        if (!FALLBACK_BODIES.isEmpty()) {
+        if (!view.fallbackBodyStates.isEmpty()) {
             int remaining = MAX_FALLBACK_BOXES;
-            for (StructureRenderState state : FALLBACK_BODIES) {
+            for (StructureRenderState state : view.fallbackBodyStates) {
                 if (remaining <= 0) {
                     break;
                 }
                 final int emitted = FallbackCuboids.submit(state, camera, collector, remaining);
                 remaining -= emitted;
                 if (emitted > 0) {
-                    fallbackBodies++;
+                    view.fallbackBodies++;
                 }
             }
         }
 
-        if (!CUT_VIEWS.isEmpty()) {
-            CutStructureRenderer.submitAll(CUT_VIEWS, collector, client);
+        if (!view.cutViews.isEmpty()) {
+            CutStructureRenderer.submitAll(view.cutViews, collector, client);
         }
 
         if (!mainView) {
@@ -550,26 +647,27 @@ public final class BatchedStructureRenderer {
                 StructureBatchCache.sectionCount(),
                 StructureBatchCache.batchCount(),
                 StructureBatchCache.vertexCount(),
-                submittedBatches,
-                submittedVertices,
-                culledSections,
-                culledByDistance,
-                culledByFrustum,
-                culledByOcclusion,
+                view.submittedBatches,
+                view.submittedVertices,
+                view.culledSections,
+                view.culledByDistance,
+                view.culledByFrustum,
+                view.culledByOcclusion,
                 StructureBatchCache.enclosedBlockCount(),
-                occlusionCullingActive,
+                view.occlusionCullingActive,
                 StructureBatchCache.pendingCount(),
                 StructureBatchCache.overBudgetCount(),
-                fallbackBodies,
-                fallbackBlocks,
+                view.fallbackBodies,
+                view.fallbackBlocks,
                 StructureBatchCache.specialCellCount(),
-                specialBlocks,
+                view.specialBlocks,
                 BlockGeometryCache.size(),
                 buildMillis,
                 Math.max(0.0, submitMillis));
     }
 
-    private static void collectSections(StructureBatchCache.Body body,
+    private static void collectSections(ViewState view, StructureBatchCache.Body body,
+                                        StructureBatchCache.Frame frame,
                                         CameraRenderState camera, double maxDistanceSq) {
         for (int index = 0; index < body.sections.length; index++) {
             final StructureBatchCache.Section section = body.sections[index];
@@ -579,16 +677,16 @@ public final class BatchedStructureRenderer {
             if (!hasNormal && !hasSpecial && !pending) {
                 continue;
             }
-
-            switch (section.prepareFrame(camera, maxDistanceSq)) {
+            final StructureBatchCache.SectionView entry = view.sectionView(section, frame);
+            switch (entry.prepare(camera, maxDistanceSq)) {
                 case DISTANCE -> {
-                    culledSections++;
-                    culledByDistance++;
+                    view.culledSections++;
+                    view.culledByDistance++;
                     continue;
                 }
                 case FRUSTUM -> {
-                    culledSections++;
-                    culledByFrustum++;
+                    view.culledSections++;
+                    view.culledByFrustum++;
                     continue;
                 }
                 case VISIBLE, OCCLUSION -> {
@@ -603,35 +701,38 @@ public final class BatchedStructureRenderer {
             // computed lazily and falls back to all-visible when the camera is
             // outside the body.
             if (section.built && !pending && SectionCulling.occlusionCullingEnabled()) {
-                occlusionCullingActive |= body.occlusionCullingActive();
-                if (!body.isSectionOcclusionVisible(index)) {
-                    culledSections++;
-                    culledByOcclusion++;
+                view.occlusionCullingActive |= frame.occlusionCullingActive();
+                if (!frame.isSectionOcclusionVisible(index)) {
+                    view.culledSections++;
+                    view.culledByOcclusion++;
                     continue;
                 }
             }
 
             if (hasSpecial) {
-                SPECIAL_SECTIONS.add(section);
+                view.specialSections.add(entry);
             }
             if (hasNormal) {
                 if (section.hasOpaque()) {
-                    OPAQUE.add(section);
+                    view.opaque.add(entry);
                 }
                 if (section.hasTranslucent()) {
-                    TRANSLUCENT.add(section);
+                    view.translucent.add(entry);
                 }
             } else if (pending) {
-                FALLBACK_SECTIONS.add(section);
+                view.fallbackSections.add(entry);
             }
         }
     }
 
-    private static void submitOpaque(StructureBatchCache.Section section,
+    private static void submitOpaque(ViewState view,
+                                     StructureBatchCache.SectionView entry,
                                      SubmitNodeCollector collector, ClientLevel level,
                                      int[] lightBudget) {
-        section.applyPose(FRAME_POSE);
-        final int light = lightAt(section.frameCenterX, section.frameCenterY, section.frameCenterZ);
+        final StructureBatchCache.Section section = entry.section;
+        final StructureBatchCache.Frame frame = entry.frame;
+        entry.applyPose(view.framePose);
+        final int light = lightAt(entry.centerX, entry.centerY, entry.centerZ);
         for (BlockGeometry.Layer layer : BlockGeometry.LAYERS) {
             if (layer == BlockGeometry.Layer.TRANSLUCENT) {
                 continue;
@@ -640,34 +741,39 @@ public final class BatchedStructureRenderer {
             if (mesh == null) {
                 continue;
             }
-            if (submittedBatches >= MAX_BATCHES_PER_FRAME) {
+            if (view.submittedBatches >= MAX_BATCHES_PER_FRAME) {
                 return;
             }
-            mesh.setFrameLight(light);
-            mesh.updateFaceLights(level, section.body.framePose, section.body.blockScale,
+            final SectionMesh.LightedRenderer renderer = view.renderer(mesh);
+            renderer.setFallbackLight(light);
+            mesh.updateFaceLights(level, frame.pose, section.body.blockScale,
                     StructureBatchCache.frame(), lightBudget);
-            collector.submitCustomGeometry(FRAME_POSE, layer.renderType(), mesh.renderer());
-            submittedBatches++;
-            submittedVertices += mesh.vertexCount();
+            collector.submitCustomGeometry(view.framePose, layer.renderType(), renderer);
+            view.submittedBatches++;
+            view.submittedVertices += mesh.vertexCount();
         }
     }
 
-    private static void submitTranslucent(StructureBatchCache.Section section,
+    private static void submitTranslucent(ViewState view,
+                                          StructureBatchCache.SectionView entry,
                                           SubmitNodeCollector collector, ClientLevel level,
                                           int[] lightBudget) {
+        final StructureBatchCache.Section section = entry.section;
+        final StructureBatchCache.Frame frame = entry.frame;
         final SectionMesh mesh = section.meshes[BlockGeometry.Layer.TRANSLUCENT.index()];
         if (mesh == null) {
             return;
         }
-        section.applyPose(FRAME_POSE);
-        final int light = lightAt(section.frameCenterX, section.frameCenterY, section.frameCenterZ);
-        mesh.setFrameLight(light);
-        mesh.updateFaceLights(level, section.body.framePose, section.body.blockScale,
+        entry.applyPose(view.framePose);
+        final int light = lightAt(entry.centerX, entry.centerY, entry.centerZ);
+        final SectionMesh.LightedRenderer renderer = view.renderer(mesh);
+        renderer.setFallbackLight(light);
+        mesh.updateFaceLights(level, frame.pose, section.body.blockScale,
                 StructureBatchCache.frame(), lightBudget);
-        collector.submitCustomGeometry(FRAME_POSE,
-                BlockGeometry.Layer.TRANSLUCENT.renderType(), mesh.renderer());
-        submittedBatches++;
-        submittedVertices += mesh.vertexCount();
+        collector.submitCustomGeometry(view.framePose,
+                BlockGeometry.Layer.TRANSLUCENT.renderType(), renderer);
+        view.submittedBatches++;
+        view.submittedVertices += mesh.vertexCount();
     }
 
     /**
@@ -681,13 +787,16 @@ public final class BatchedStructureRenderer {
      * passed through the additive {@link SpecialBlockRenderer} overload for
      * renderers that need it directly.</p>
      */
-    private static int submitSpecialSections(ClientLevel level, CameraRenderState camera,
+    private static int submitSpecialSections(ViewState view, ClientLevel level,
+                                             CameraRenderState camera,
                                              SubmitNodeCollector collector, float partialTick) {
         int submitted = 0;
         int remaining = MAX_SPECIAL_BLOCKS_PER_FRAME;
 
         outer:
-        for (StructureBatchCache.Section section : SPECIAL_SECTIONS) {
+        for (StructureBatchCache.SectionView entry : view.specialSections) {
+            final StructureBatchCache.Section section = entry.section;
+            final StructureBatchCache.Frame frame = entry.frame;
             final StructureBatchCache.Body body = section.body;
             final double scale = body.blockScale;
             for (int cellIndex = 0; cellIndex < section.specialCellCount; cellIndex++) {
@@ -704,30 +813,31 @@ public final class BatchedStructureRenderer {
                 final double localX = (section.originX + cell.x() + 0.5) * scale;
                 final double localY = (section.originY + cell.y() + 0.5) * scale;
                 final double localZ = (section.originZ + cell.z() + 0.5) * scale;
-                body.framePose.transformPoint(SCRATCH.set(localX, localY, localZ), SCRATCH);
+                frame.pose.transformPoint(
+                        view.scratch.set(localX, localY, localZ), view.scratch);
 
-                final Vec3 worldCenter = new Vec3(SCRATCH.x, SCRATCH.y, SCRATCH.z);
+                final Vec3 worldCenter = new Vec3(view.scratch.x, view.scratch.y, view.scratch.z);
                 final BlockPos representativePos =
-                        BlockPos.containing(SCRATCH.x, SCRATCH.y, SCRATCH.z);
+                        BlockPos.containing(view.scratch.x, view.scratch.y, view.scratch.z);
                 final double distanceSqr = worldCenter.distanceToSqr(camera.pos);
                 final SpecialBlockRenderContext blockContext = new SpecialBlockRenderContext(
                         representativePos, cell.state(), level, partialTick, camera.pos, distanceSqr);
 
                 final int light = specialLight(level, representativePos, cell.state(),
-                        SCRATCH.x, SCRATCH.y, SCRATCH.z);
+                        view.scratch.x, view.scratch.y, view.scratch.z);
 
-                FRAME_POSE.setIdentity();
-                FRAME_POSE.translate(
-                        (float) (SCRATCH.x - body.frameCameraX),
-                        (float) (SCRATCH.y - body.frameCameraY),
-                        (float) (SCRATCH.z - body.frameCameraZ));
-                FRAME_POSE.rotate(body.frameQuaternion);
-                FRAME_POSE.scale(body.frameScale, body.frameScale, body.frameScale);
-                FRAME_POSE.translate(-0.5f, -0.5f, -0.5f);
+                view.framePose.setIdentity();
+                view.framePose.translate(
+                        (float) (view.scratch.x - frame.cameraX),
+                        (float) (view.scratch.y - frame.cameraY),
+                        (float) (view.scratch.z - frame.cameraZ));
+                view.framePose.rotate(frame.quaternion);
+                view.framePose.scale(frame.scale, frame.scale, frame.scale);
+                view.framePose.translate(-0.5f, -0.5f, -0.5f);
 
                 remaining--;
                 try {
-                    renderer.submit(blockContext, worldCenter, FRAME_POSE, collector,
+                    renderer.submit(blockContext, worldCenter, view.framePose, collector,
                             light, OverlayTexture.NO_OVERLAY);
                     submitted++;
                 } catch (RuntimeException exception) {
@@ -743,12 +853,14 @@ public final class BatchedStructureRenderer {
      * Bounded per-block fallback for a section whose vertex cache is still
      * pending or cannot fit in the global budget.
      */
-    private static int submitFallbackSection(StructureBatchCache.Section section,
+    private static int submitFallbackSection(ViewState view,
+                                             StructureBatchCache.SectionView entry,
                                              SubmitNodeCollector collector, int budget) {
-        final StructureBatchCache.Body body = section.body;
-        final Transform3d pose = body.framePose;
-        final double scale = body.blockScale;
-        final int light = lightAt(section.frameCenterX, section.frameCenterY, section.frameCenterZ);
+        final StructureBatchCache.Section section = entry.section;
+        final StructureBatchCache.Frame frame = entry.frame;
+        final Transform3d pose = frame.pose;
+        final double scale = section.body.blockScale;
+        final int light = lightAt(entry.centerX, entry.centerY, entry.centerZ);
         final boolean anySpecial = !SpecialBlockRenderers.isEmpty();
         int submitted = 0;
 
@@ -770,16 +882,16 @@ public final class BatchedStructureRenderer {
             final double localX = section.localMinX + x * scale;
             final double localY = section.localMinY + y * scale;
             final double localZ = section.localMinZ + z * scale;
-            pose.transformPoint(SCRATCH.set(localX, localY, localZ), SCRATCH);
+            pose.transformPoint(view.scratch.set(localX, localY, localZ), view.scratch);
 
-            FRAME_POSE.setIdentity();
-            FRAME_POSE.translate(
-                    (float) (SCRATCH.x - body.frameCameraX),
-                    (float) (SCRATCH.y - body.frameCameraY),
-                    (float) (SCRATCH.z - body.frameCameraZ));
-            FRAME_POSE.rotate(body.frameQuaternion);
-            FRAME_POSE.scale(body.frameScale, body.frameScale, body.frameScale);
-            collector.submitBlockModel(FRAME_POSE, geometry.fallbackRenderType, geometry.parts,
+            view.framePose.setIdentity();
+            view.framePose.translate(
+                    (float) (view.scratch.x - frame.cameraX),
+                    (float) (view.scratch.y - frame.cameraY),
+                    (float) (view.scratch.z - frame.cameraZ));
+            view.framePose.rotate(frame.quaternion);
+            view.framePose.scale(frame.scale, frame.scale, frame.scale);
+            collector.submitBlockModel(view.framePose, geometry.fallbackRenderType, geometry.parts,
                     BlockModelRenderState.EMPTY_TINTS, light,
                     OverlayTexture.NO_OVERLAY, 0);
             submitted++;
@@ -817,7 +929,7 @@ public final class BatchedStructureRenderer {
         }
     }
 
-    private static int lightAt(double x, double y, double z) {
+    static int lightAt(double x, double y, double z) {
         final ClientLevel level = Minecraft.getInstance().level;
         if (level == null) {
             return LightCoordsUtil.FULL_BRIGHT;

@@ -332,6 +332,92 @@ public final class PortalManager {
     }
 
     /**
+     * Freezes every portal anchored to a carrier that is about to be removed,
+     * at the carrier's current world pose, so the anchor cannot become a
+     * dangling carrier id.
+     */
+    public static void detachCarrier(PhysicsStructure carrier) {
+        if (carrier == null) {
+            return;
+        }
+        final long carrierId = carrier.body().id();
+        final Transform3d carrierPose = carrier.pose();
+        boolean changed = false;
+        synchronized (LOCK) {
+            for (Portal portal : List.copyOf(BY_NAME.values())) {
+                final PortalAnchor anchor = portal.anchor();
+                if (anchor == null || !anchor.matches(carrierId)) {
+                    continue;
+                }
+                final PortalPlane frozen = anchor.worldPlane(carrierPose);
+                final Portal detached = new Portal(portal.id(), portal.name(),
+                        portal.dimension(), portal.shape().withPlane(frozen),
+                        portal.linkedPortalId(), (PortalAnchor) null);
+                BY_NAME.put(detached.name(), detached);
+                BY_ID.put(detached.id(), detached);
+                changed = true;
+            }
+            if (changed) {
+                revision++;
+            }
+        }
+        if (changed) {
+            markDirty();
+        }
+    }
+
+    /**
+     * Re-binds portals carried by a structure that was split into replacement
+     * pieces. The pieces keep the original grid and pose, so each anchor's
+     * local plane is still valid; pick the piece whose kept side contains the
+     * portal's local origin, falling back to the first surviving piece.
+     */
+    public static void retargetCarrier(PhysicsStructure original,
+                                       List<PhysicsStructure> replacements) {
+        if (original == null) {
+            return;
+        }
+        if (replacements == null || replacements.isEmpty()) {
+            detachCarrier(original);
+            return;
+        }
+        final long originalId = original.body().id();
+        boolean changed = false;
+        synchronized (LOCK) {
+            for (Portal portal : List.copyOf(BY_NAME.values())) {
+                final PortalAnchor anchor = portal.anchor();
+                if (anchor == null || !anchor.matches(originalId)) {
+                    continue;
+                }
+                PhysicsStructure target = replacements.getFirst();
+                final Vector3d localOrigin = anchor.localPlane().origin();
+                for (PhysicsStructure piece : replacements) {
+                    final io.mikaple.crythst.physics.structure.StructureCut cut = piece.cut();
+                    if (cut == null || cut.keeps(localOrigin)) {
+                        target = piece;
+                        break;
+                    }
+                }
+                if (target.body().id() == originalId) {
+                    continue;
+                }
+                final Portal moved = new Portal(portal.id(), portal.name(),
+                        portal.dimension(), portal.shape(), portal.linkedPortalId(),
+                        anchor.withCarrier(target.body().id()));
+                BY_NAME.put(moved.name(), moved);
+                BY_ID.put(moved.id(), moved);
+                changed = true;
+            }
+            if (changed) {
+                revision++;
+            }
+        }
+        if (changed) {
+            markDirty();
+        }
+    }
+
+    /**
      * The world plane of a portal right now.
      *
      * <p>For a static portal this is {@link Portal#plane()}. For an attached

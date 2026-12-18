@@ -90,11 +90,34 @@ public final class PoseTimeline {
     }
 
     /**
+     * Forces a discontinuity snap to {@code pose} even when the movement is
+     * small enough to look like ordinary motion. Used for portal traversal and
+     * other teleports that arrive as a normal pose update.
+     */
+    public void snap(Transform3d pose, long nanos) {
+        Objects.requireNonNull(pose, "pose");
+        snapInternal(pose, nanos);
+    }
+
+    /**
      * Records a newly published pose. Out-of-order timestamps and obvious
      * teleports snap instead of producing a bogus interpolation pair.
      */
     public void push(Transform3d pose, long nanos) {
+        push(pose, nanos, false);
+    }
+
+    /**
+     * Records a pose update, optionally forcing a discontinuity snap. A pose
+     * flagged as discontinuous never produces an interpolation pair with the
+     * previous pose, regardless of how short the movement is.
+     */
+    public void push(Transform3d pose, long nanos, boolean discontinuity) {
         Objects.requireNonNull(pose, "pose");
+        if (discontinuity) {
+            snapInternal(pose, nanos);
+            return;
+        }
         final State old = state;
 
         if (old.pushes == 0L) {
@@ -136,6 +159,17 @@ public final class PoseTimeline {
 
         state = new State(old.current, pose, old.currentNanos, nanos,
                 interval, old.pushes + 1L, old.snaps, delta);
+    }
+
+    private void snapInternal(Transform3d pose, long nanos) {
+        final State old = state;
+        final double delta = old.pushes == 0L
+                ? 0.0 : old.current.position().distance(pose.position());
+        final long anchor = old.pushes == 0L ? nanos : Math.max(nanos, old.currentNanos);
+        final long snaps = old.pushes == 0L ? old.snaps : old.snaps + 1L;
+        state = new State(pose, pose, anchor, anchor,
+                old.pushes == 0L ? DEFAULT_DELAY_NANOS : old.intervalNanos,
+                old.pushes + 1L, snaps, delta);
     }
 
     /** Convenience overload for callers that only need the pose. */

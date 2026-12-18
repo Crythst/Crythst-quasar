@@ -70,6 +70,12 @@ public final class PhysicsStructure implements AutoCloseable {
     private volatile long contentRevision;
     /** Incremented when mirrored block-entity NBT changes. */
     private volatile long blockEntityRevision;
+    /**
+     * Incremented whenever the pose is set or teleported as a discontinuity.
+     * The network sync uses it to flag pose updates that must snap on clients
+     * instead of interpolating (including short portal traversal hops).
+     */
+    private volatile long poseDiscontinuityRevision;
     private boolean closed;
 
     public PhysicsStructure(PhysicsWorld world, StructureDef definition) {
@@ -235,12 +241,19 @@ public final class PhysicsStructure implements AutoCloseable {
         // A direct pose set is a discontinuity, not a tick-to-tick movement.
         renderPose.reset(structurePose);
         renderTimeline.reset(structurePose, System.nanoTime());
+        poseDiscontinuityRevision++;
     }
 
     public void teleport(Transform3d structurePose) {
         body.teleport(bodyTransformFor(structurePose));
         renderPose.reset(structurePose);
         renderTimeline.reset(structurePose, System.nanoTime());
+        poseDiscontinuityRevision++;
+    }
+
+    /** Revision counter of explicit pose sets and teleports. Diagnostics/sync only. */
+    public long poseDiscontinuityRevision() {
+        return poseDiscontinuityRevision;
     }
 
     /**

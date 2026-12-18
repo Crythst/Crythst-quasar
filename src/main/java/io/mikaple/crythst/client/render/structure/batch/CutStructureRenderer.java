@@ -26,7 +26,6 @@ import java.util.Map;
  * The cap uses the block model's side-texture atlas rectangle.
  */
 final class CutStructureRenderer {
-    private static final int FULL_BRIGHT = LightCoordsUtil.FULL_BRIGHT;
     private static final Map<Long, Cached> CACHE = new HashMap<>();
 
     private CutStructureRenderer() {
@@ -51,7 +50,8 @@ final class CutStructureRenderer {
             Cached cached = CACHE.get(key);
             if (cached == null || cached.revision != view.snapshot().contentRevision()
                     || cached.blockScale != view.blockScale() || !cached.cut.equals(cut)
-                    || cached.minX != view.snapshot().minX() || cached.sizeX != view.snapshot().sizeX()
+                    || cached.minX != view.snapshot().minX() || cached.minY != view.snapshot().minY()
+                    || cached.minZ != view.snapshot().minZ() || cached.sizeX != view.snapshot().sizeX()
                     || cached.sizeY != view.snapshot().sizeY() || cached.sizeZ != view.snapshot().sizeZ()) {
                 cached = Cached.build(view.snapshot(), cut, view.blockScale());
                 CACHE.put(key, cached);
@@ -80,31 +80,64 @@ final class CutStructureRenderer {
             if (vertices == null || vertices.isEmpty()) {
                 continue;
             }
+            final java.util.HashMap<Long, Integer> lightCache = new java.util.HashMap<>();
             collector.submitCustomGeometry(poseStack, layer.renderType(), (renderPose, consumer) ->
-                    emit(vertices, renderPose, consumer));
+                    emit(vertices, renderPose, consumer, view, lightCache));
         }
     }
 
-    private static void emit(List<Vertex> vertices, PoseStack.Pose pose, VertexConsumer consumer) {
+    private static void emit(List<Vertex> vertices, PoseStack.Pose pose, VertexConsumer consumer,
+                             View view, Map<Long, Integer> lightCache) {
+        final Transform3d transform = view.pose();
+        final double scale = view.blockScale();
+        final Vector3d world = new Vector3d();
+        final Vector3d normal = new Vector3d();
         for (Vertex v : vertices) {
             consumer.addVertex(pose, v.x, v.y, v.z)
                     .setColor(v.color)
                     .setUv(v.u, v.v)
                     .setOverlay(OverlayTexture.NO_OVERLAY)
-                    .setLight(v.light)
+                    .setLight(sampleLight(v, transform, scale, world, normal, lightCache))
                     .setNormal(pose, v.nx, v.ny, v.nz);
         }
     }
 
+    private static int sampleLight(Vertex v, Transform3d transform, double scale,
+                                   Vector3d world, Vector3d normal, Map<Long, Integer> cache) {
+        world.set(v.x * scale, v.y * scale, v.z * scale);
+        transform.transformPoint(world, world);
+        normal.set(v.nx, v.ny, v.nz);
+        transform.transformDirection(normal);
+        if (normal.lengthSquared() > 1.0e-12) {
+            normal.normalize();
+        }
+        // Step just outside the surface so a cut cap samples the open side of
+        // the plane rather than the solid interior of its own block.
+        final double x = world.x() + normal.x() * 0.01;
+        final double y = world.y() + normal.y() * 0.01;
+        final double z = world.z() + normal.z() * 0.01;
+        final long key = net.minecraft.core.BlockPos.asLong(
+                (int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
+        Integer cached = cache.get(key);
+        final int light;
+        if (cached != null) {
+            light = cached;
+        } else {
+            light = BatchedStructureRenderer.lightAt(x, y, z);
+            cache.put(key, light);
+        }
+        return LightCoordsUtil.lightCoordsWithEmission(light, v.emission);
+    }
+
     private record Vertex(float x, float y, float z, float u, float v,
-                          float nx, float ny, float nz, int color, int light) {
+                          float nx, float ny, float nz, int color, int emission) {
     }
 
     private record PolyVertex(double x, double y, double z, float u, float v) {
     }
 
     private record SideStyle(float minU, float minV, float maxU, float maxV, int color,
-                             BlockGeometry.Layer layer) {
+                             int emission, BlockGeometry.Layer layer) {
     }
 
     private static final class Cached {
@@ -179,10 +212,12 @@ final class CutStructureRenderer {
                                 final float ny = quads.normals[base + 1];
                                 final float nz = quads.normals[base + 2];
                                 final int color = quads.colors[q];
+                                final int emission = Math.max(0, Math.min(15,
+                                        quads.lightEmission[q]));
                                 final List<PolyVertex> clipped = partial ? clip(poly, cut) : poly;
                                 if (clipped.size() >= 3) {
                                     emitPolygon(layers[layer.index()], clipped, nx, ny, nz,
-                                            color, FULL_BRIGHT);
+                                            color, emission);
                                 }
                             }
                         }
@@ -242,22 +277,24 @@ final class CutStructureRenderer {
     }
 
     private static void emitPolygon(List<Vertex> out, List<PolyVertex> poly,
-                                    float nx, float ny, float nz, int color, int light) {
+                                    float nx, float ny, float nz, int color, int emission) {
+        // Moving-block render types use QUADS. Emit each fan triangle as a
+        // degenerate quad (a, b, c, c) so vertex grouping stays aligned.
         final PolyVertex first = poly.get(0);
         for (int i = 1; i < poly.size() - 1; i++) {
             final PolyVertex b = poly.get(i);
             final PolyVertex c = poly.get(i + 1);
-            emitVertex(out, first, nx, ny, nz, color, light);
-            emitVertex(out, b, nx, ny, nz, color, light);
-            emitVertex(out, c, nx, ny, nz, color, light);
-            emitVertex(out, c, nx, ny, nz, color, light);
+            emitVertex(out, first, nx, ny, nz, color, emission);
+            emitVertex(out, b, nx, ny, nz, color, emission);
+            emitVertex(out, c, nx, ny, nz, color, emission);
+            emitVertex(out, c, nx, ny, nz, color, emission);
         }
     }
 
     private static void emitVertex(List<Vertex> out, PolyVertex p,
-                                   float nx, float ny, float nz, int color, int light) {
+                                   float nx, float ny, float nz, int color, int emission) {
         out.add(new Vertex((float) p.x, (float) p.y, (float) p.z, p.u, p.v,
-                nx, ny, nz, color, light));
+                nx, ny, nz, color, emission));
     }
 
     private static void addCap(List<Vertex>[] layers, BlockGeometry geometry, BlockState state,
@@ -275,7 +312,8 @@ final class CutStructureRenderer {
             return;
         }
         emitPolygon(layers[style.layer.index()], polygon,
-                (float) normal.x, (float) normal.y, (float) normal.z, style.color, FULL_BRIGHT);
+                (float) normal.x, (float) normal.y, (float) normal.z,
+                style.color, style.emission);
     }
 
     private static SideStyle sideStyle(BlockGeometry geometry) {
@@ -294,7 +332,8 @@ final class CutStructureRenderer {
                     minV = Math.min(minV, v); maxV = Math.max(maxV, v);
                 }
                 final SideStyle style = new SideStyle(minU, minV, maxU, maxV,
-                        quads.colors[q], layer);
+                        quads.colors[q], Math.max(0, Math.min(15, quads.lightEmission[q])),
+                        layer);
                 if (face >= 2 && face <= 5) {
                     return style;
                 }

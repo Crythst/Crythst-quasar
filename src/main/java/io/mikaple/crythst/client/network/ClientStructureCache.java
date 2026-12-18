@@ -179,7 +179,12 @@ public final class ClientStructureCache {
             final ClientStructureSnapshot existing = next.get(update.bodyId());
             if (existing != null) {
                 next.put(update.bodyId(), existing.withPose(update.pose()));
-                timeline(update.bodyId()).push(update.pose(), receivedNanos);
+                final PoseTimeline timeline = timeline(update.bodyId());
+                if (update.discontinuity()) {
+                    timeline.snap(update.pose(), receivedNanos);
+                } else {
+                    timeline.push(update.pose(), receivedNanos);
+                }
                 changed = true;
             } else {
                 unknownPoseUpdates++;

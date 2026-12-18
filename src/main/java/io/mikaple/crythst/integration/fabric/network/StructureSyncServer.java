@@ -258,7 +258,8 @@ public final class StructureSyncServer {
         for (PhysicsStructure structure : current.values()) {
             final long bodyId = structure.body().id();
             final TrackedStructure now = new TrackedStructure(
-                    structure.pose(), structure.volume(), structure.collider());
+                    structure.pose(), structure.volume(), structure.collider(),
+                    structure.poseDiscontinuityRevision());
             final TrackedStructure previous = state.tracked.put(bodyId, now);
 
             final boolean geometryChanged = previous == null
@@ -277,8 +278,12 @@ public final class StructureSyncServer {
                         removed.add(bodyId);
                     }
                 }
-            } else if (state.sent.contains(bodyId) && poseChanged(previous.pose(), now.pose())) {
-                poses.add(new StructurePosePayload.PoseUpdate(bodyId, now.pose()));
+            } else if (state.sent.contains(bodyId)
+                    && (poseChanged(previous.pose(), now.pose())
+                    || previous.discontinuityRevision() != now.discontinuityRevision())) {
+                final boolean discontinuity =
+                        previous.discontinuityRevision() != now.discontinuityRevision();
+                poses.add(new StructurePosePayload.PoseUpdate(bodyId, now.pose(), discontinuity));
             }
 
             if (publishable && state.sent.contains(bodyId)) {
@@ -613,7 +618,8 @@ public final class StructureSyncServer {
             }
             final long bodyId = structure.body().id();
             state.tracked.put(bodyId, new TrackedStructure(
-                    structure.pose(), structure.volume(), structure.collider()));
+                    structure.pose(), structure.volume(), structure.collider(),
+                    structure.poseDiscontinuityRevision()));
             state.sent.add(bodyId);
         }
     }
@@ -786,7 +792,8 @@ public final class StructureSyncServer {
         lastError = "";
     }
 
-    private record TrackedStructure(Transform3d pose, VoxelVolume volume, VoxelColliderData collider) {
+    private record TrackedStructure(Transform3d pose, VoxelVolume volume,
+                                    VoxelColliderData collider, long discontinuityRevision) {
     }
 
     private record BodyBlockEntities(

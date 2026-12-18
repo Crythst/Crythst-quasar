@@ -106,7 +106,6 @@ final class StructureBatchCache {
      */
     static Body getOrCreate(ResourceKey<Level> dimension,
                             StructureBatchSnapshots.Snapshot snapshot,
-                            Transform3d pose,
                             double blockScale) {
         final BodyKey key = new BodyKey(dimension, snapshot.bodyId());
         final long generation = BlockGeometryCache.generation();
@@ -118,7 +117,7 @@ final class StructureBatchCache {
         }
 
         if (body == null) {
-            body = Body.create(key, snapshot, pose, blockScale, generation);
+            body = Body.create(key, snapshot, blockScale, generation);
             BODIES.put(key, body);
         } else {
             body.refresh(snapshot);
@@ -349,28 +348,8 @@ final class StructureBatchCache {
         long lastSeenNanos;
         long vertexCount;
 
-        // Per-frame state, filled by the renderer before culling and submission.
-        Transform3d framePose;
-        final Quaternionf frameQuaternion = new Quaternionf();
-        float frameScale;
-        double frameCameraX;
-        double frameCameraY;
-        double frameCameraZ;
-
-        // Camera in structure-local voxel coordinates and the optional
-        // occlusion BFS result for this frame.
-        final Vector3d frameCameraLocal = new Vector3d();
-        double frameCameraVoxelX;
-        double frameCameraVoxelY;
-        double frameCameraVoxelZ;
-        boolean frameCameraInsideBody;
-        boolean frameOcclusionReady;
-        /** {@code null} means "everything visible" (disabled or camera outside). */
-        boolean[] frameOcclusion;
-
         private Body(BodyKey key, StructureBatchSnapshots.Snapshot snapshot,
-                     Transform3d pose, double blockScale,
-                     long generation, Section[] sections,
+                     double blockScale, long generation, Section[] sections,
                      int sectionsX, int sectionsY, int sectionsZ) {
             this.key = key;
             this.snapshot = snapshot;
@@ -387,13 +366,10 @@ final class StructureBatchCache {
             this.blockScale = blockScale;
             this.generation = generation;
             this.sections = sections;
-            this.framePose = pose;
-            this.frameScale = (float) blockScale;
         }
 
         static Body create(BodyKey key, StructureBatchSnapshots.Snapshot snapshot,
-                           Transform3d pose, double blockScale,
-                           long generation) {
+                           double blockScale, long generation) {
             final int sectionsX = (snapshot.sizeX() + SECTION_SIZE - 1) / SECTION_SIZE;
             final int sectionsY = (snapshot.sizeY() + SECTION_SIZE - 1) / SECTION_SIZE;
             final int sectionsZ = (snapshot.sizeZ() + SECTION_SIZE - 1) / SECTION_SIZE;
@@ -418,7 +394,7 @@ final class StructureBatchCache {
                 }
             }
 
-            final Body body = new Body(key, snapshot, pose, blockScale,
+            final Body body = new Body(key, snapshot, blockScale,
                     generation, sections.toArray(Section[]::new),
                     sectionsX, sectionsY, sectionsZ);
             for (Section section : body.sections) {
@@ -583,85 +559,6 @@ final class StructureBatchCache {
             }
         }
 
-        void beginFrame(Transform3d pose, double blockScale, CameraRenderState camera) {
-            this.framePose = pose;
-            final Quaterniondc rotation = pose.rotation();
-            this.frameQuaternion.set(
-                    (float) rotation.x(), (float) rotation.y(),
-                    (float) rotation.z(), (float) rotation.w()).normalize();
-            this.frameScale = (float) blockScale;
-            this.frameCameraX = camera.pos.x;
-            this.frameCameraY = camera.pos.y;
-            this.frameCameraZ = camera.pos.z;
-
-            // Occlusion is only valid from inside the body. Convert the camera
-            // to structure-local voxel coordinates once; the BFS is lazy so a
-            // body that is fully frustum-culled pays nothing for it.
-            frameOcclusionReady = false;
-            frameOcclusion = null;
-            if (blockScale > 1.0e-9) {
-                final Vector3d local = pose.inverseTransformPoint(
-                        frameCameraLocal.set(camera.pos.x, camera.pos.y, camera.pos.z),
-                        frameCameraLocal);
-                final double inverseScale = 1.0 / blockScale;
-                frameCameraVoxelX = local.x * inverseScale;
-                frameCameraVoxelY = local.y * inverseScale;
-                frameCameraVoxelZ = local.z * inverseScale;
-                frameCameraInsideBody = frameCameraVoxelX >= minX
-                        && frameCameraVoxelY >= minY
-                        && frameCameraVoxelZ >= minZ
-                        && frameCameraVoxelX < minX + sizeX
-                        && frameCameraVoxelY < minY + sizeY
-                        && frameCameraVoxelZ < minZ + sizeZ;
-            } else {
-                frameCameraVoxelX = 0.0;
-                frameCameraVoxelY = 0.0;
-                frameCameraVoxelZ = 0.0;
-                frameCameraInsideBody = false;
-            }
-        }
-
-        /**
-         * @return whether this body actually used section occlusion this frame
-         */
-        boolean occlusionCullingActive() {
-            ensureFrameOcclusion();
-            return frameOcclusion != null;
-        }
-
-        /**
-         * Occlusion result for one section. Any camera-outside / disabled /
-         * malformed case returns visible; the caller then keeps the normal
-         * distance and frustum culling path.
-         */
-        boolean isSectionOcclusionVisible(int sectionIndex) {
-            if (!SectionCulling.occlusionCullingEnabled()) {
-                return true;
-            }
-            ensureFrameOcclusion();
-            return frameOcclusion == null || frameOcclusion[sectionIndex];
-        }
-
-        private void ensureFrameOcclusion() {
-            if (frameOcclusionReady) {
-                return;
-            }
-            frameOcclusionReady = true;
-            if (!SectionCulling.occlusionCullingEnabled()
-                    || !frameCameraInsideBody
-                    || sections.length == 0) {
-                frameOcclusion = null;
-                return;
-            }
-
-            final int startX = (int) Math.floor(frameCameraVoxelX - minX) / SECTION_SIZE;
-            final int startY = (int) Math.floor(frameCameraVoxelY - minY) / SECTION_SIZE;
-            final int startZ = (int) Math.floor(frameCameraVoxelZ - minZ) / SECTION_SIZE;
-            frameOcclusion = SectionOcclusion.computeVisible(
-                    sectionsX, sectionsY, sectionsZ,
-                    startX, startY, startZ, true,
-                    (sectionIndex, direction) -> sections[sectionIndex].faceFullyOpaque(direction));
-        }
     }
 
     /**
@@ -700,11 +597,6 @@ final class StructureBatchCache {
         long pendingVertices = -1L;
         /** Enclosed blocks seen while counting a dirty section's vertices. */
         int pendingEnclosedBlocks;
-
-        double frameDistanceSq;
-        double frameCenterX;
-        double frameCenterY;
-        double frameCenterZ;
 
         private Section(int originX, int originY, int originZ,
                         int sizeX, int sizeY, int sizeZ,
@@ -936,61 +828,163 @@ final class StructureBatchCache {
             FRUSTUM,
             OCCLUSION
         }
+    }
 
-        /**
-         * Computes the section's world centre, distance and conservative
-         * frustum visibility.
-         */
-        CullReason prepareFrame(CameraRenderState camera, double maxDistanceSq) {
-            final Transform3d pose = body.framePose;
-            final double centerX = (localMinX + localMaxX) * 0.5;
-            final double centerY = (localMinY + localMaxY) * 0.5;
-            final double centerZ = (localMinZ + localMaxZ) * 0.5;
-            pose.transformPoint(SCRATCH_A.set(centerX, centerY, centerZ), SCRATCH_A);
+    /**
+     * Per-view frame state for one body: pose, camera position and the lazy
+     * occlusion BFS. Kept outside {@link Body} so the main view and a portal
+     * destination view can sample the same geometry with independent cameras
+     * without overwriting each other's culling/pose state.
+     */
+    static final class Frame {
+        final Body body;
+        Transform3d pose;
+        final Quaternionf quaternion = new Quaternionf();
+        float scale;
+        double cameraX;
+        double cameraY;
+        double cameraZ;
 
-            final double dx = SCRATCH_A.x - body.frameCameraX;
-            final double dy = SCRATCH_A.y - body.frameCameraY;
-            final double dz = SCRATCH_A.z - body.frameCameraZ;
-            frameDistanceSq = dx * dx + dy * dy + dz * dz;
-            if (frameDistanceSq > maxDistanceSq) {
-                return CullReason.DISTANCE;
-            }
-            frameCenterX = SCRATCH_A.x;
-            frameCenterY = SCRATCH_A.y;
-            frameCenterZ = SCRATCH_A.z;
+        final Vector3d cameraLocal = new Vector3d();
+        double cameraVoxelX;
+        double cameraVoxelY;
+        double cameraVoxelZ;
+        boolean cameraInsideBody;
+        boolean occlusionReady;
+        /** {@code null} means "everything visible" (disabled or camera outside). */
+        boolean[] occlusion;
 
-            if (camera.cullFrustum == null || !camera.initialized) {
-                return CullReason.VISIBLE;
-            }
-
-            // Every transformed corner must be inside the hull. A one-block
-            // model margin keeps fences/plants/modded overhangs alive at the
-            // frustum edge. The hull is exact for the rotated section box, so
-            // this test can only keep extra sections, never drop a visible one.
-            final double margin = body.blockScale * SectionCulling.MODEL_MARGIN_BLOCKS;
-            final AABB bounds = SectionCulling.sectionBounds(pose,
-                    localMinX, localMinY, localMinZ,
-                    localMaxX, localMaxY, localMaxZ,
-                    margin);
-            return camera.cullFrustum.isVisible(bounds)
-                    ? CullReason.VISIBLE
-                    : CullReason.FRUSTUM;
+        Frame(Body body) {
+            this.body = body;
         }
 
-        /**
-         * Applies the interpolated structure transform plus a camera-relative
-         * translation to {@code pose}. The cached vertices are section-local.
-         */
+        void begin(Transform3d pose, double blockScale, CameraRenderState camera) {
+            this.pose = pose;
+            final Quaterniondc rotation = pose.rotation();
+            this.quaternion.set(
+                    (float) rotation.x(), (float) rotation.y(),
+                    (float) rotation.z(), (float) rotation.w()).normalize();
+            this.scale = (float) blockScale;
+            this.cameraX = camera.pos.x;
+            this.cameraY = camera.pos.y;
+            this.cameraZ = camera.pos.z;
+            occlusionReady = false;
+            occlusion = null;
+            if (blockScale > 1.0e-9) {
+                final Vector3d local = pose.inverseTransformPoint(
+                        cameraLocal.set(camera.pos.x, camera.pos.y, camera.pos.z), cameraLocal);
+                final double inverseScale = 1.0 / blockScale;
+                cameraVoxelX = local.x * inverseScale;
+                cameraVoxelY = local.y * inverseScale;
+                cameraVoxelZ = local.z * inverseScale;
+                cameraInsideBody = cameraVoxelX >= body.minX
+                        && cameraVoxelY >= body.minY
+                        && cameraVoxelZ >= body.minZ
+                        && cameraVoxelX < body.minX + body.sizeX
+                        && cameraVoxelY < body.minY + body.sizeY
+                        && cameraVoxelZ < body.minZ + body.sizeZ;
+            } else {
+                cameraVoxelX = 0.0;
+                cameraVoxelY = 0.0;
+                cameraVoxelZ = 0.0;
+                cameraInsideBody = false;
+            }
+        }
+
+        boolean occlusionCullingActive() {
+            ensureOcclusion();
+            return occlusion != null;
+        }
+
+        boolean isSectionOcclusionVisible(int sectionIndex) {
+            if (!SectionCulling.occlusionCullingEnabled()) {
+                return true;
+            }
+            ensureOcclusion();
+            return occlusion == null || occlusion[sectionIndex];
+        }
+
+        private void ensureOcclusion() {
+            if (occlusionReady) {
+                return;
+            }
+            occlusionReady = true;
+            if (!SectionCulling.occlusionCullingEnabled()
+                    || !cameraInsideBody
+                    || body.sections.length == 0) {
+                occlusion = null;
+                return;
+            }
+            final int startX = (int) Math.floor(cameraVoxelX - body.minX) / SECTION_SIZE;
+            final int startY = (int) Math.floor(cameraVoxelY - body.minY) / SECTION_SIZE;
+            final int startZ = (int) Math.floor(cameraVoxelZ - body.minZ) / SECTION_SIZE;
+            occlusion = SectionOcclusion.computeVisible(
+                    body.sectionsX, body.sectionsY, body.sectionsZ,
+                    startX, startY, startZ, true,
+                    (sectionIndex, direction) -> body.sections[sectionIndex].faceFullyOpaque(direction));
+        }
+    }
+
+    /**
+     * Per-view culling/pose data for one section. The shared {@link Section}
+     * only holds immutable geometry; camera-relative distance and transformed
+     * bounds live here so two views never overwrite each other.
+     */
+    static final class SectionView {
+        Section section;
+        Frame frame;
+        double distanceSq;
+        double centerX;
+        double centerY;
+        double centerZ;
+
+        void begin(Section section, Frame frame) {
+            this.section = section;
+            this.frame = frame;
+        }
+
+        Section.CullReason prepare(CameraRenderState camera, double maxDistanceSq) {
+            final Section s = section;
+            final double centerX = (s.localMinX + s.localMaxX) * 0.5;
+            final double centerY = (s.localMinY + s.localMaxY) * 0.5;
+            final double centerZ = (s.localMinZ + s.localMaxZ) * 0.5;
+            frame.pose.transformPoint(SCRATCH_A.set(centerX, centerY, centerZ), SCRATCH_A);
+
+            final double dx = SCRATCH_A.x - frame.cameraX;
+            final double dy = SCRATCH_A.y - frame.cameraY;
+            final double dz = SCRATCH_A.z - frame.cameraZ;
+            distanceSq = dx * dx + dy * dy + dz * dz;
+            if (distanceSq > maxDistanceSq) {
+                return Section.CullReason.DISTANCE;
+            }
+            this.centerX = SCRATCH_A.x;
+            this.centerY = SCRATCH_A.y;
+            this.centerZ = SCRATCH_A.z;
+
+            if (camera.cullFrustum == null || !camera.initialized) {
+                return Section.CullReason.VISIBLE;
+            }
+
+            final double margin = s.body.blockScale * SectionCulling.MODEL_MARGIN_BLOCKS;
+            final AABB bounds = SectionCulling.sectionBounds(frame.pose,
+                    s.localMinX, s.localMinY, s.localMinZ,
+                    s.localMaxX, s.localMaxY, s.localMaxZ,
+                    margin);
+            return camera.cullFrustum.isVisible(bounds)
+                    ? Section.CullReason.VISIBLE
+                    : Section.CullReason.FRUSTUM;
+        }
+
         void applyPose(PoseStack pose) {
-            final Transform3d transform = body.framePose;
-            transform.transformPoint(SCRATCH_A.set(localMinX, localMinY, localMinZ), SCRATCH_A);
+            final Section s = section;
+            frame.pose.transformPoint(SCRATCH_A.set(s.localMinX, s.localMinY, s.localMinZ), SCRATCH_A);
             pose.setIdentity();
             pose.translate(
-                    (float) (SCRATCH_A.x - body.frameCameraX),
-                    (float) (SCRATCH_A.y - body.frameCameraY),
-                    (float) (SCRATCH_A.z - body.frameCameraZ));
-            pose.rotate(body.frameQuaternion);
-            pose.scale(body.frameScale, body.frameScale, body.frameScale);
+                    (float) (SCRATCH_A.x - frame.cameraX),
+                    (float) (SCRATCH_A.y - frame.cameraY),
+                    (float) (SCRATCH_A.z - frame.cameraZ));
+            pose.rotate(frame.quaternion);
+            pose.scale(frame.scale, frame.scale, frame.scale);
         }
     }
 }

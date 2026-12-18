@@ -449,4 +449,33 @@ class PortalPhysicsRuntimeTest {
         }
     }
 
+    @Test
+    void structureCutAlongCellFaceDoesNotSliceAdjacentCells() {
+        final StructureCut faceCut = new StructureCut(
+                new Vector3d(1, 0, 0), new Vector3d(1, 0, 0), true);
+        assertFalse(faceCut.cutsCell(0, 0, 0));
+        assertFalse(faceCut.cutsCell(1, 0, 0));
+        final StructureCut interiorCut = new StructureCut(
+                new Vector3d(0.5, 0, 0), new Vector3d(1, 0, 0), true);
+        assertTrue(interiorCut.cutsCell(0, 0, 0));
+        assertFalse(interiorCut.cutsCell(1, 0, 0));
+        final StructureCut diagonal = new StructureCut(
+                new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), true);
+        assertTrue(diagonal.cutsCell(0, 0, 0));
+    }
+
+    @Test
+    void withPoseKeepsCutMetadata() {
+        final MutableVoxelVolume volume = VoxelVolumes.filled(
+                new IntBounds3(0, 0, 0, 1, 1, 1), 1.0, PhysicsMaterial.STONE);
+        final StructureCut cut = new StructureCut(
+                new Vector3d(0.5, 0, 0), new Vector3d(1, 0, 0), true);
+        final Transform3d moved = Transform3d.of(new Vector3d(4, 5, 6));
+        final StructureDef original = StructureDef.builder(volume).cut(cut).build();
+        final StructureDef posed = original.withPose(moved);
+        assertEquals(moved.position(), posed.pose().position());
+        assertEquals(cut, posed.cut());
+        assertEquals(original.volume(), posed.volume());
+    }
+
 }
