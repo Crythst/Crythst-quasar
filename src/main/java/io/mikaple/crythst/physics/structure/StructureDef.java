@@ -27,6 +27,7 @@ public final class StructureDef {
     private final double angularDamping;
     private final boolean ccd;
     private final Object userData;
+    private final StructureCut cut;
 
     private StructureDef(Builder builder) {
         this.volume = builder.volume;
@@ -40,6 +41,7 @@ public final class StructureDef {
         this.angularDamping = builder.angularDamping;
         this.ccd = builder.ccd;
         this.userData = builder.userData;
+        this.cut = builder.cut;
     }
 
     public static Builder builder(VoxelVolume volume) {
@@ -90,6 +92,28 @@ public final class StructureDef {
         return userData;
     }
 
+    /** Optional portal-plane cut applied to this structure, or {@code null}. */
+    public StructureCut cut() {
+        return cut;
+    }
+
+    /** Copy of this definition with a different clip cut. */
+    public StructureDef withCut(StructureCut newCut) {
+        final Builder builder = new Builder(volume);
+        builder.pose = pose;
+        builder.type = type;
+        builder.material = material;
+        builder.filter = filter;
+        builder.colliderOptions = colliderOptions;
+        builder.massScale = massScale;
+        builder.linearDamping = linearDamping;
+        builder.angularDamping = angularDamping;
+        builder.ccd = ccd;
+        builder.userData = userData;
+        builder.cut = newCut;
+        return builder.build();
+    }
+
     public static final class Builder {
         private final VoxelVolume volume;
         private Transform3d pose = Transform3d.IDENTITY;
@@ -102,6 +126,7 @@ public final class StructureDef {
         private double angularDamping;
         private boolean ccd;
         private Object userData;
+        private StructureCut cut;
 
         private Builder(VoxelVolume volume) {
             this.volume = Validate.notNull(volume, "volume");
@@ -150,6 +175,11 @@ public final class StructureDef {
 
         public Builder userData(Object newUserData) {
             this.userData = newUserData;
+            return this;
+        }
+
+        public Builder cut(StructureCut newCut) {
+            this.cut = newCut;
             return this;
         }
 

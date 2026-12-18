@@ -254,7 +254,8 @@ public final class StructureSavedData extends SavedData {
                         SavedStructureVolume.fromStructure(structure),
                         captureBlockEntities(structure),
                         StructureParameters.from(structure),
-                        physics.captureScheduledTicks(structure));
+                        physics.captureScheduledTicks(structure),
+                        structure.cut());
                 captured.put(id, saved.toTag());
             } catch (Throwable t) {
                 Crythst.LOGGER.error("Could not capture Crythst structure #{} in {}",

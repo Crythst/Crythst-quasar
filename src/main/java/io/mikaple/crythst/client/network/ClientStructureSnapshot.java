@@ -2,6 +2,7 @@ package io.mikaple.crythst.client.network;
 
 import io.mikaple.crythst.math.Transform3d;
 import io.mikaple.crythst.network.structure.StructureSnapshot;
+import io.mikaple.crythst.physics.structure.StructureCut;
 import io.mikaple.crythst.physics.voxel.IntBounds3;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -33,12 +34,13 @@ public final class ClientStructureSnapshot {
     private final Vector3d centerOfMass;
     private final int nonAirBlocks;
     private final long geometryRevision;
+    private final StructureCut cut;
 
     private ClientStructureSnapshot(long bodyId, Transform3d pose, IntBounds3 bounds,
                                     BlockState[] palette, int[] cells,
                                     double blockScale, double massScale, double colliderMass,
                                     Vector3d centerOfMass, int nonAirBlocks, long geometryRevision,
-                                    boolean copyArrays) {
+                                    boolean copyArrays, StructureCut cut) {
         if (bodyId < 0L) {
             throw new IllegalArgumentException("bodyId must be non-negative: " + bodyId);
         }
@@ -53,6 +55,7 @@ public final class ClientStructureSnapshot {
         this.centerOfMass = new Vector3d(centerOfMass);
         this.nonAirBlocks = nonAirBlocks;
         this.geometryRevision = geometryRevision;
+        this.cut = cut;
         if (this.cells.length != this.bounds.volume()) {
             throw new IllegalArgumentException("Cell count " + this.cells.length
                     + " does not match bounds volume " + this.bounds.volume());
@@ -83,7 +86,7 @@ public final class ClientStructureSnapshot {
         return new ClientStructureSnapshot(
                 wire.bodyId(), wire.pose(), wire.bounds(), states, wireCells,
                 wire.blockScale(), wire.massScale(), wire.colliderMass(), wire.centerOfMass(),
-                nonAir, NEXT_GEOMETRY_REVISION.incrementAndGet(), false);
+                nonAir, NEXT_GEOMETRY_REVISION.incrementAndGet(), false, wire.cut());
     }
 
     public long bodyId() {
@@ -92,6 +95,10 @@ public final class ClientStructureSnapshot {
 
     public Transform3d pose() {
         return pose;
+    }
+
+    public StructureCut cut() {
+        return cut;
     }
 
     public IntBounds3 bounds() {
@@ -168,6 +175,6 @@ public final class ClientStructureSnapshot {
     public ClientStructureSnapshot withPose(Transform3d newPose) {
         return new ClientStructureSnapshot(bodyId, newPose, bounds, palette, cells,
                 blockScale, massScale, colliderMass, centerOfMass,
-                nonAirBlocks, geometryRevision, false);
+                nonAirBlocks, geometryRevision, false, cut);
     }
 }

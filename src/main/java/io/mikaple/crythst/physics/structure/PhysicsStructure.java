@@ -39,6 +39,8 @@ import java.util.List;
 public final class PhysicsStructure implements AutoCloseable {
     private final PhysicsWorld world;
     private final BodyHandle body;
+    private final StructureDef definition;
+    private final StructureCut cut;
     private VoxelVolume volume;
     private final io.mikaple.crythst.physics.voxel.VoxelColliderOptions colliderOptions;
     private final double blockScale;
@@ -72,12 +74,17 @@ public final class PhysicsStructure implements AutoCloseable {
 
     public PhysicsStructure(PhysicsWorld world, StructureDef definition) {
         this.world = world;
+        this.definition = definition;
+        this.cut = definition.cut();
         this.volume = definition.volume();
         this.colliderOptions = definition.colliderOptions();
         this.blockScale = definition.colliderOptions().blockScale();
         this.massScale = definition.massScale();
-        this.collider = VoxelColliderBuilder.buildCached(definition.volume(), definition.colliderOptions(),
-                StructureBlockHooks.colliderHooks(definition.volume()));
+        this.collider = cut == null
+                ? VoxelColliderBuilder.buildCached(definition.volume(), definition.colliderOptions(),
+                        StructureBlockHooks.colliderHooks(definition.volume()))
+                : VoxelColliderBuilder.buildClipped(definition.volume(), definition.colliderOptions(),
+                        StructureBlockHooks.colliderHooks(definition.volume()), cut);
         this.volumeContentHash = definition.volume().contentHashIncludesVisualState()
                 ? definition.volume().contentHash() : 0L;
         if (collider.mass() <= 0.0 || collider.isEmpty()) {
@@ -120,6 +127,15 @@ public final class PhysicsStructure implements AutoCloseable {
 
     public VoxelColliderData collider() {
         return collider;
+    }
+
+    public StructureDef definition() {
+        return definition;
+    }
+
+    /** Clip plane applied to this structure, or {@code null}. */
+    public StructureCut cut() {
+        return cut;
     }
 
     public VoxelVolume volume() {
@@ -353,8 +369,11 @@ public final class PhysicsStructure implements AutoCloseable {
         // LevelPhysics refreshes the auxiliary level and rediscovers them.
         invalidateBlockEntityActors();
         final StructureBlockStateSnapshot previousStates = this.blockStateSnapshot;
-        final VoxelColliderData newCollider = VoxelColliderBuilder.buildCached(
-                newVolume, colliderOptions, StructureBlockHooks.colliderHooks(this, newVolume));
+        final VoxelColliderData newCollider = cut == null
+                ? VoxelColliderBuilder.buildCached(
+                        newVolume, colliderOptions, StructureBlockHooks.colliderHooks(this, newVolume))
+                : VoxelColliderBuilder.buildClipped(
+                        newVolume, colliderOptions, StructureBlockHooks.colliderHooks(this, newVolume), cut);
         if (newCollider.mass() <= 0.0 || newCollider.isEmpty()) {
             throw new IllegalArgumentException("New volume contains no solid blocks with collision geometry");
         }

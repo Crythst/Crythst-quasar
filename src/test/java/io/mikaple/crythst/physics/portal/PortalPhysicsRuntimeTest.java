@@ -8,6 +8,13 @@ import io.mikaple.crythst.physics.bullet.BulletPhysicsEngine;
 import io.mikaple.crythst.physics.shape.CompoundShape;
 import io.mikaple.crythst.physics.shape.ConvexHullShape;
 import io.mikaple.crythst.physics.shape.Shapes;
+import io.mikaple.crythst.physics.material.PhysicsMaterial;
+import io.mikaple.crythst.physics.structure.PhysicsStructure;
+import io.mikaple.crythst.physics.structure.StructureCut;
+import io.mikaple.crythst.physics.structure.StructureDef;
+import io.mikaple.crythst.physics.voxel.IntBounds3;
+import io.mikaple.crythst.physics.voxel.MutableVoxelVolume;
+import io.mikaple.crythst.physics.voxel.VoxelVolumes;
 import io.mikaple.crythst.physics.world.PhysicsWorld;
 import io.mikaple.crythst.physics.world.WorldSettings;
 import net.minecraft.core.registries.Registries;
@@ -419,4 +426,27 @@ class PortalPhysicsRuntimeTest {
             runtime.close();
         }
     }
+    @Test
+    void structureCutSplitsMassAndCentresIntoTwoConvexColliders() {
+        try (PhysicsWorld world = world()) {
+            final MutableVoxelVolume volume = VoxelVolumes.filled(
+                    new IntBounds3(0, 0, 0, 2, 1, 1), 1.0, PhysicsMaterial.STONE);
+            final StructureDef base = StructureDef.builder(volume)
+                    .type(io.mikaple.crythst.physics.body.BodyType.STATIC)
+                    .build();
+            final StructureCut cut = new StructureCut(
+                    new Vector3d(1, 0, 0), new Vector3d(1, 0, 0), true);
+            final PhysicsStructure positive = new PhysicsStructure(world, base.withCut(cut));
+            final PhysicsStructure negative = new PhysicsStructure(world, base.withCut(cut.opposite()));
+            assertEquals(2.0, positive.collider().mass()
+                    + negative.collider().mass(), 1.0e-6);
+            assertEquals(1.5, positive.collider().centerOfMass().x, 1.0e-3);
+            assertEquals(0.5, negative.collider().centerOfMass().x, 1.0e-3);
+            assertTrue(positive.cut().keepPositive());
+            assertFalse(negative.cut().keepPositive());
+            positive.close();
+            negative.close();
+        }
+    }
+
 }

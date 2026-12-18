@@ -518,6 +518,7 @@ public final class PortalManager {
         final LevelPhysics physics = physicsFor(existing.dimension());
         if (physics != null && !physics.closed()) {
             physics.portalPhysicsRuntime().cutBodiesAtPortal(existing);
+            physics.cutStructuresAtPortal(existing);
         }
         final Portal removed;
         synchronized (LOCK) {

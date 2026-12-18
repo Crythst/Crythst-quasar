@@ -5,6 +5,7 @@ import io.mikaple.crythst.math.CrythstMath;
 import io.mikaple.crythst.math.Transform3d;
 import io.mikaple.crythst.physics.shape.BoxShape;
 import io.mikaple.crythst.physics.shape.CompoundShape;
+import io.mikaple.crythst.physics.shape.PhysicsShape;
 import org.joml.Matrix3d;
 import org.joml.Vector3d;
 
@@ -19,8 +20,17 @@ import java.util.List;
  * structures tumble correctly.</p>
  */
 public final class VoxelColliderData {
+    /** One convex collision piece (metres, centred on {@code centroid}). */
+    public record ConvexPiece(PhysicsShape shape, Vector3d centroid, double mass) {
+        public ConvexPiece {
+            shape = java.util.Objects.requireNonNull(shape, "shape");
+            centroid = new Vector3d(centroid);
+        }
+    }
+
     private final List<VoxelBox> boxes;
     private final List<VoxelCellPart> customParts;
+    private final List<ConvexPiece> convexPieces;
     private final double blockScale;
     private final double mass;
     private final Vector3d centerOfMass;
@@ -38,8 +48,16 @@ public final class VoxelColliderData {
     public VoxelColliderData(List<VoxelBox> boxes, List<VoxelCellPart> customParts,
                              double blockScale, double mass, Vector3d centerOfMass,
                              Matrix3d inertia, Vector3d size) {
+        this(boxes, customParts, List.of(), blockScale, mass, centerOfMass, inertia, size);
+    }
+
+    public VoxelColliderData(List<VoxelBox> boxes, List<VoxelCellPart> customParts,
+                             List<ConvexPiece> convexPieces,
+                             double blockScale, double mass, Vector3d centerOfMass,
+                             Matrix3d inertia, Vector3d size) {
         this.boxes = List.copyOf(boxes);
         this.customParts = List.copyOf(customParts);
+        this.convexPieces = convexPieces == null ? List.of() : List.copyOf(convexPieces);
         this.blockScale = blockScale;
         this.mass = mass;
         this.centerOfMass = new Vector3d(centerOfMass);
@@ -90,7 +108,7 @@ public final class VoxelColliderData {
     }
 
     public boolean isEmpty() {
-        return boxes.isEmpty() && customParts.isEmpty();
+        return boxes.isEmpty() && customParts.isEmpty() && convexPieces.isEmpty();
     }
 
     public Aabb localBounds() {
@@ -100,15 +118,23 @@ public final class VoxelColliderData {
         final Vector3d min = new Vector3d(Double.POSITIVE_INFINITY);
         final Vector3d max = new Vector3d(Double.NEGATIVE_INFINITY);
         final Vector3d comOffset = new Vector3d(centerOfMass).mul(blockScale);
+        for (ConvexPiece piece : convexPieces) {
+            final Aabb bounds = piece.shape.localBounds();
+            final Vector3d offset = new Vector3d(piece.centroid).sub(centerOfMass).mul(blockScale);
+            min.min(bounds.min().add(offset));
+            max.max(bounds.max().add(offset));
+        }
         for (VoxelBox box : boxes) {
             min.min(new Vector3d(box.minX(), box.minY(), box.minZ()).mul(blockScale).sub(comOffset));
             max.max(new Vector3d(box.minX() + box.sizeX(), box.minY() + box.sizeY(), box.minZ() + box.sizeZ())
                     .mul(blockScale).sub(comOffset));
         }
-        for (VoxelCellPart part : customParts) {
-            min.min(new Vector3d(part.minX(), part.minY(), part.minZ()).mul(blockScale).sub(comOffset));
-            max.max(new Vector3d(part.minX() + part.sizeX(), part.minY() + part.sizeY(),
-                    part.minZ() + part.sizeZ()).mul(blockScale).sub(comOffset));
+        if (convexPieces.isEmpty()) {
+            for (VoxelCellPart part : customParts) {
+                min.min(new Vector3d(part.minX(), part.minY(), part.minZ()).mul(blockScale).sub(comOffset));
+                max.max(new Vector3d(part.minX() + part.sizeX(), part.minY() + part.sizeY(),
+                        part.minZ() + part.sizeZ()).mul(blockScale).sub(comOffset));
+            }
         }
         return Aabb.of(min, max);
     }
@@ -130,11 +156,18 @@ public final class VoxelColliderData {
             final Vector3d halfExtents = new Vector3d(box.sizeX(), box.sizeY(), box.sizeZ()).mul(blockScale * 0.5);
             builder.add(new BoxShape(halfExtents), Transform3d.of(offset));
         }
-        for (VoxelCellPart part : customParts) {
-            final Vector3d offset = part.center().sub(centerOfMass).mul(blockScale);
-            final Vector3d halfExtents = new Vector3d(part.sizeX(), part.sizeY(), part.sizeZ())
-                    .mul(blockScale * 0.5);
-            builder.add(new BoxShape(halfExtents), Transform3d.of(offset));
+        if (convexPieces.isEmpty()) {
+            for (VoxelCellPart part : customParts) {
+                final Vector3d offset = part.center().sub(centerOfMass).mul(blockScale);
+                final Vector3d halfExtents = new Vector3d(part.sizeX(), part.sizeY(), part.sizeZ())
+                        .mul(blockScale * 0.5);
+                builder.add(new BoxShape(halfExtents), Transform3d.of(offset));
+            }
+        } else {
+            for (ConvexPiece piece : convexPieces) {
+                final Vector3d offset = new Vector3d(piece.centroid).sub(centerOfMass).mul(blockScale);
+                builder.add(piece.shape, Transform3d.of(offset));
+            }
         }
         final CompoundShape built = builder.build();
         compoundShape = built;

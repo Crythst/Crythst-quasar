@@ -8,6 +8,7 @@ import io.mikaple.crythst.integration.minecraft.StatefulVoxelVolume;
 import io.mikaple.crythst.integration.minecraft.interaction.StructureBlockStates;
 import io.mikaple.crythst.integration.minecraft.storage.StructureBlockEntityData;
 import io.mikaple.crythst.physics.structure.PhysicsStructure;
+import io.mikaple.crythst.physics.structure.StructureCut;
 import io.mikaple.crythst.physics.voxel.IntBounds3;
 import io.mikaple.crythst.physics.voxel.MutableVoxelVolume;
 import io.mikaple.crythst.physics.voxel.VoxelVolume;
@@ -287,7 +288,7 @@ public final class StructureBlockSnapshots {
         return new Snapshot(bodyId, bounds.minX(), bounds.minY(), bounds.minZ(),
                 bounds.sizeX(), bounds.sizeY(), bounds.sizeZ(),
                 copy, nonAir, NEXT_REVISION.incrementAndGet(), List.of(),
-                Map.of(), 0L, Map.of());
+                Map.of(), 0L, Map.of(), null);
     }
 
     private static Snapshot build(PhysicsStructure structure,
@@ -389,7 +390,7 @@ public final class StructureBlockSnapshots {
                 bounds.minX(), bounds.minY(), bounds.minZ(),
                 sizeX, bounds.sizeY(), sizeZ,
                 blocks, nonAir, structure.contentRevision(), movingBlocks,
-                blockEntities, structure.blockEntityRevision(), animations);
+                blockEntities, structure.blockEntityRevision(), animations, structure.cut());
     }
 
     /**
@@ -447,6 +448,7 @@ public final class StructureBlockSnapshots {
         private final Map<net.minecraft.core.BlockPos, CompoundTag> blockEntities;
         private final long blockEntityRevision;
         private final Map<net.minecraft.core.BlockPos, Integer> blockEntityOpenCounts;
+        private final StructureCut cut;
 
         private Snapshot(long bodyId, int minX, int minY, int minZ,
                          int sizeX, int sizeY, int sizeZ,
@@ -454,7 +456,8 @@ public final class StructureBlockSnapshots {
                          List<MovingBlock> movingBlocks,
                          Map<net.minecraft.core.BlockPos, CompoundTag> blockEntities,
                          long blockEntityRevision,
-                         Map<net.minecraft.core.BlockPos, Integer> blockEntityOpenCounts) {
+                         Map<net.minecraft.core.BlockPos, Integer> blockEntityOpenCounts,
+                         StructureCut cut) {
             this.bodyId = bodyId;
             this.minX = minX;
             this.minY = minY;
@@ -470,6 +473,11 @@ public final class StructureBlockSnapshots {
             this.blockEntityRevision = blockEntityRevision;
             this.blockEntityOpenCounts = blockEntityOpenCounts == null
                     ? Map.of() : Map.copyOf(blockEntityOpenCounts);
+            this.cut = cut;
+        }
+
+        public StructureCut cut() {
+            return cut;
         }
 
         public long bodyId() {

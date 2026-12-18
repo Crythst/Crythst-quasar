@@ -4,6 +4,7 @@ import io.mikaple.crythst.client.network.ClientStructureSnapshot;
 import io.mikaple.crythst.integration.minecraft.structure.StructureBlockSnapshots;
 import io.mikaple.crythst.math.Aabb;
 import io.mikaple.crythst.math.Transform3d;
+import io.mikaple.crythst.physics.structure.StructureCut;
 import net.minecraft.world.level.block.state.BlockState;
 import org.joml.Vector3d;
 
@@ -51,6 +52,10 @@ final class StructureBatchSnapshots {
          * Changes when block geometry changes. Pose-only updates preserve it.
          */
         long contentRevision();
+
+        default StructureCut cut() {
+            return null;
+        }
     }
 
     static Snapshot fromServer(StructureBlockSnapshots.Snapshot snapshot) {
@@ -151,6 +156,11 @@ final class StructureBatchSnapshots {
         public long contentRevision() {
             return source.revision();
         }
+
+        @Override
+        public StructureCut cut() {
+            return source.cut();
+        }
     }
 
     private record NetworkSnapshot(ClientStructureSnapshot source) implements Snapshot {
@@ -202,6 +212,11 @@ final class StructureBatchSnapshots {
         @Override
         public long contentRevision() {
             return source.geometryRevision();
+        }
+
+        @Override
+        public StructureCut cut() {
+            return source.cut();
         }
     }
 }

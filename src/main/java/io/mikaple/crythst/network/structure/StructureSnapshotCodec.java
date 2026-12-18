@@ -1,6 +1,7 @@
 package io.mikaple.crythst.network.structure;
 
 import io.mikaple.crythst.math.Transform3d;
+import io.mikaple.crythst.physics.structure.StructureCut;
 import io.mikaple.crythst.physics.voxel.IntBounds3;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.FriendlyByteBuf;
@@ -50,6 +51,19 @@ final class StructureSnapshotCodec {
         buf.writeDouble(centerOfMass.x);
         buf.writeDouble(centerOfMass.y);
         buf.writeDouble(centerOfMass.z);
+        final StructureCut cut = snapshot.cut();
+        buf.writeBoolean(cut != null);
+        if (cut != null) {
+            final Vector3d origin = cut.origin();
+            final Vector3d normal = cut.normal();
+            buf.writeDouble(origin.x);
+            buf.writeDouble(origin.y);
+            buf.writeDouble(origin.z);
+            buf.writeDouble(normal.x);
+            buf.writeDouble(normal.y);
+            buf.writeDouble(normal.z);
+            buf.writeBoolean(cut.keepPositive());
+        }
     }
 
     static StructureSnapshot read(FriendlyByteBuf buf) {
@@ -99,10 +113,16 @@ final class StructureSnapshotCodec {
         final double massScale = buf.readDouble();
         final double colliderMass = buf.readDouble();
         final Vector3d centerOfMass = new Vector3d(buf.readDouble(), buf.readDouble(), buf.readDouble());
+        StructureCut cut = null;
+        if (buf.readBoolean()) {
+            final Vector3d origin = new Vector3d(buf.readDouble(), buf.readDouble(), buf.readDouble());
+            final Vector3d normal = new Vector3d(buf.readDouble(), buf.readDouble(), buf.readDouble());
+            cut = new StructureCut(origin, normal, buf.readBoolean());
+        }
 
         try {
             return new StructureSnapshot(bodyId, pose, bounds, palette, cells,
-                    blockScale, massScale, colliderMass, centerOfMass);
+                    blockScale, massScale, colliderMass, centerOfMass, cut);
         } catch (IllegalArgumentException e) {
             throw new DecoderException("Invalid structure snapshot", e);
         }
@@ -144,6 +164,9 @@ final class StructureSnapshotCodec {
             size += varIntSize(cell);
         }
         size += 40L; // block scale, mass scale, collider mass, centre of mass
+        if (snapshot.cut() != null) {
+            size += 58L; // flag + origin/normal doubles + keep-positive bool
+        }
         return (int) Math.min(size, Integer.MAX_VALUE);
     }
 

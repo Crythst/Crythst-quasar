@@ -1,6 +1,7 @@
 package io.mikaple.crythst.integration.minecraft.storage;
 
 import io.mikaple.crythst.math.Transform3d;
+import io.mikaple.crythst.physics.structure.StructureCut;
 import io.mikaple.crythst.physics.structure.StructureDef;
 import io.mikaple.crythst.util.Validate;
 import net.minecraft.core.BlockPos;
@@ -32,8 +33,14 @@ public record SavedStructure(
         SavedStructureVolume volume,
         Map<BlockPos, CompoundTag> blockEntities,
         StructureParameters parameters,
-        CompoundTag scheduledTicks
+        CompoundTag scheduledTicks,
+        StructureCut cut
 ) {
+    public SavedStructure(UUID id, Transform3d pose, SavedStructureVolume volume,
+                          Map<BlockPos, CompoundTag> blockEntities,
+                          StructureParameters parameters, CompoundTag scheduledTicks) {
+        this(id, pose, volume, blockEntities, parameters, scheduledTicks, null);
+    }
     public SavedStructure {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(pose, "pose");
@@ -60,7 +67,8 @@ public record SavedStructure(
     }
 
     public StructureDef toStructureDef() {
-        return volume.toStructureDef(pose, parameters);
+        final StructureDef definition = volume.toStructureDef(pose, parameters);
+        return cut == null ? definition : definition.withCut(cut);
     }
 
     public CompoundTag toTag() {
@@ -95,6 +103,15 @@ public record SavedStructure(
         tag.put("BlockEntities", blockEntityTags);
         if (!scheduledTicks.isEmpty()) {
             tag.put("ScheduledTicks", scheduledTicks.copy());
+        }
+        if (cut != null) {
+            final CompoundTag cutTag = new CompoundTag();
+            final Vector3d origin = cut.origin();
+            final Vector3d normal = cut.normal();
+            cutTag.putDouble("OX", origin.x); cutTag.putDouble("OY", origin.y); cutTag.putDouble("OZ", origin.z);
+            cutTag.putDouble("NX", normal.x); cutTag.putDouble("NY", normal.y); cutTag.putDouble("NZ", normal.z);
+            cutTag.putBoolean("Positive", cut.keepPositive());
+            tag.put("Cut", cutTag);
         }
         return tag;
     }
@@ -141,7 +158,17 @@ public record SavedStructure(
 
         final StructureParameters parameters = StructureParameters.fromTag(
                 tag.getCompoundOrEmpty("Parameters"));
+        StructureCut cut = null;
+        if (tag.contains("Cut")) {
+            final CompoundTag cutTag = tag.getCompoundOrEmpty("Cut");
+            cut = new StructureCut(
+                    new Vector3d(cutTag.getDoubleOr("OX", 0.0),
+                            cutTag.getDoubleOr("OY", 0.0), cutTag.getDoubleOr("OZ", 0.0)),
+                    new Vector3d(cutTag.getDoubleOr("NX", 0.0),
+                            cutTag.getDoubleOr("NY", 0.0), cutTag.getDoubleOr("NZ", 0.0)),
+                    cutTag.getBooleanOr("Positive", true));
+        }
         return new SavedStructure(id, pose, volume, blockEntities, parameters,
-                tag.getCompoundOrEmpty("ScheduledTicks"));
+                tag.getCompoundOrEmpty("ScheduledTicks"), cut);
     }
 }

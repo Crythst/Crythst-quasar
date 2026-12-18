@@ -106,7 +106,8 @@ public final class StructureSnapshotFactory {
                 structure.blockScale(),
                 structure.massScale(),
                 structure.collider().mass(),
-                centerOfMass
+                centerOfMass,
+                structure.cut()
         );
     }
 }

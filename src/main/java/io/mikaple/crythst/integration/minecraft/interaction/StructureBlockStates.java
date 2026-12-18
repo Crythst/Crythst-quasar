@@ -69,6 +69,15 @@ public final class StructureBlockStates {
         STATES.remove(structure);
     }
 
+    /** Copies all authored block states from one structure to another. */
+    public static synchronized void copy(PhysicsStructure source, PhysicsStructure target) {
+        final Map<VoxelKey, BlockState> states = STATES.get(source);
+        if (states == null || states.isEmpty()) {
+            return;
+        }
+        STATES.put(target, new HashMap<>(states));
+    }
+
     /**
      * Read-only copy of the state map for one structure, mostly for diagnostics.
      */

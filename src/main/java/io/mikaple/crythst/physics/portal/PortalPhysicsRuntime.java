@@ -59,7 +59,7 @@ public final class PortalPhysicsRuntime implements StepListener, AutoCloseable {
     private double exitOffset = PortalTeleporter.EXIT_OFFSET;
     private boolean transformGravity = true;
     private boolean cutStaticBodies = false;
-    private boolean cutStructures = false;
+    private boolean cutStructures = true;
     private boolean closed;
 
     /**
@@ -161,10 +161,9 @@ public final class PortalPhysicsRuntime implements StepListener, AutoCloseable {
     }
 
     /**
-     * Whether closing a portal may split a {@link PhysicsStructure} body.
-     * Disabled by default: a raw body split cannot keep the auxiliary block
-     * region and client structure snapshot in sync, so structure callers need
-     * an explicit strategy first.
+     * Whether closing a portal may split a {@link PhysicsStructure}. Structure
+     * cuts use the structure-level split path (block grid, cut-plane collider,
+     * client snapshot and cut-face renderer), not the raw body cutter.
      */
     public void setCutStructures(boolean cutStructures) {
         this.cutStructures = cutStructures;
@@ -451,8 +450,9 @@ public final class PortalPhysicsRuntime implements StepListener, AutoCloseable {
             if (staticBody && !cutStaticBodies) {
                 continue;
             }
-            if (!staticBody && body.userData() instanceof PhysicsStructure
-                    && !cutStructures) {
+            if (body.userData() instanceof PhysicsStructure) {
+                // Structure cuts use the structure-level splitter so block
+                // snapshots, rendering and network sync stay coherent.
                 continue;
             }
             final PortalCut cut = tryCutBody(portal, plane, opening, body, staticBody);

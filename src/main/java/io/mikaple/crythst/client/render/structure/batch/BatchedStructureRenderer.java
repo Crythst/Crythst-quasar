@@ -130,6 +130,7 @@ public final class BatchedStructureRenderer {
     private static final List<StructureBatchCache.Section> FALLBACK_SECTIONS = new ArrayList<>();
     private static final List<StructureBatchCache.Section> SPECIAL_SECTIONS = new ArrayList<>();
     private static final List<StructureRenderState> FALLBACK_BODIES = new ArrayList<>();
+    private static final List<CutStructureRenderer.View> CUT_VIEWS = new ArrayList<>();
     /** Reused per-frame so large structure lists do not allocate a new set. */
     private static final Set<Long> SERVER_BODY_IDS = new HashSet<>();
     private static final NetworkStructureSource NETWORK = new NetworkStructureSource();
@@ -341,6 +342,7 @@ public final class BatchedStructureRenderer {
         FALLBACK_SECTIONS.clear();
         SPECIAL_SECTIONS.clear();
         FALLBACK_BODIES.clear();
+        CUT_VIEWS.clear();
         submittedBatches = 0;
         submittedVertices = 0L;
         culledSections = 0;
@@ -368,6 +370,21 @@ public final class BatchedStructureRenderer {
 
             final StructureBlockSnapshots.Snapshot snapshot =
                     StructureBlockSnapshots.get(dimension, state.bodyId());
+            if (structure.cut() != null) {
+                if (snapshot != null && snapshot.nonAirBlocks() > 0) {
+                    CUT_VIEWS.add(new CutStructureRenderer.View(
+                            StructureBatchSnapshots.fromServer(snapshot), state.pose(),
+                            state.blockScale(), camera));
+                } else {
+                    final ClientStructureSnapshot network = ClientStructureCache.get(state.bodyId());
+                    if (network != null && network.nonAirBlocks() > 0) {
+                        CUT_VIEWS.add(new CutStructureRenderer.View(
+                                StructureBatchSnapshots.fromClient(network), state.pose(),
+                                network.blockScale(), camera));
+                    }
+                }
+                continue;
+            }
             if (snapshot == null || snapshot.nonAirBlocks() <= 0) {
                 // The singleplayer block-snapshot producer caps large or
                 // unsupported volumes. If network sync already delivered the
@@ -434,6 +451,11 @@ public final class BatchedStructureRenderer {
             final StructureBatchSnapshots.Snapshot geometry = NETWORK.geometry(network);
             final Transform3d pose = ClientStructureCache.interpolatedPose(
                     network.bodyId(), frameNanos);
+            if (network.cut() != null) {
+                CUT_VIEWS.add(new CutStructureRenderer.View(geometry, pose,
+                        network.blockScale(), camera));
+                continue;
+            }
             if (mainView) {
                 POSE_MONITOR.observe(network.bodyId(), pose);
             }
@@ -507,6 +529,10 @@ public final class BatchedStructureRenderer {
                     fallbackBodies++;
                 }
             }
+        }
+
+        if (!CUT_VIEWS.isEmpty()) {
+            CutStructureRenderer.submitAll(CUT_VIEWS, collector, client);
         }
 
         if (!mainView) {

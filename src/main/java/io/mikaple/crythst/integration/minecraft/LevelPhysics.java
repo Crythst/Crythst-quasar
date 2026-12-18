@@ -4,6 +4,7 @@ import io.mikaple.crythst.Crythst;
 import io.mikaple.crythst.api.CrythstEvents;
 import io.mikaple.crythst.api.block.StructureBlockHooks;
 import io.mikaple.crythst.api.event.PhysicsTickEvent;
+import io.mikaple.crythst.math.Transform3d;
 import io.mikaple.crythst.api.physics.PhysicsPipeline;
 import io.mikaple.crythst.api.physics.StructureMassTracker;
 import io.mikaple.crythst.api.physics.StructurePhysicsRuntime;
@@ -17,10 +18,17 @@ import io.mikaple.crythst.integration.minecraft.structure.StructureBlockSnapshot
 import io.mikaple.crythst.integration.minecraft.structure.split.StructureSplitter;
 import io.mikaple.crythst.physics.PhysicsEngine;
 import io.mikaple.crythst.physics.debug.ForceDebugSnapshot;
+import io.mikaple.crythst.physics.portal.Portal;
 import io.mikaple.crythst.physics.portal.PortalManager;
+import io.mikaple.crythst.physics.portal.PortalPlane;
 import io.mikaple.crythst.physics.portal.PortalPhysicsRuntime;
 import io.mikaple.crythst.physics.structure.PhysicsStructure;
+import io.mikaple.crythst.physics.structure.StructureCut;
 import io.mikaple.crythst.physics.structure.StructureDef;
+import io.mikaple.crythst.physics.voxel.VoxelColliderBuilder;
+import io.mikaple.crythst.physics.voxel.VoxelColliderData;
+import io.mikaple.crythst.physics.voxel.IntBounds3;
+import io.mikaple.crythst.integration.minecraft.interaction.StructureBlockStates;
 import io.mikaple.crythst.physics.tick.PhysicsTimingMonitor;
 import io.mikaple.crythst.physics.voxel.VoxelVolume;
 import io.mikaple.crythst.physics.world.CcdMotionGuard;
@@ -289,6 +297,108 @@ public final class LevelPhysics implements AutoCloseable {
         }
         StructureBlockHooks.fireAfterAssembly(level, definition.volume(), structure);
         return structure;
+    }
+
+
+    /**
+     * Slices every structure straddling {@code portal} into two cut pieces.
+     * The pieces keep the original voxel grid and pose; each records the
+     * structure-local cut plane, so the collider and renderer clip individual
+     * blocks and texture the cut face with the block's side texture.
+     */
+    public List<PhysicsStructure> cutStructuresAtPortal(Portal portal) {
+        if (!portalPhysics.cutStructures() || portal == null) {
+            return List.of();
+        }
+        final PortalPlane worldPlane = PortalManager.planeOf(portal);
+        final List<PhysicsStructure> created = new ArrayList<>();
+        for (PhysicsStructure original : List.copyOf(structures)) {
+            if (original.closed() || original.cut() != null) {
+                continue;
+            }
+            final Transform3d pose = original.pose();
+            final double scale = original.blockScale();
+            final Vector3d localOrigin = pose.inverseTransformPoint(worldPlane.origin()).div(scale);
+            final Vector3d localNormal = pose.inverseTransformDirection(worldPlane.normal()).normalize();
+            final StructureCut positive = new StructureCut(localOrigin, localNormal, true);
+            final IntBounds3 bounds = original.volume().bounds();
+            if (!intersectsBounds(positive, bounds)) {
+                continue;
+            }
+            final StructureCut negative = positive.opposite();
+            final VoxelColliderData posCol = VoxelColliderBuilder.buildClipped(
+                    original.volume(), original.definition().colliderOptions(),
+                    StructureBlockHooks.colliderHooks(original, original.volume()), positive);
+            final VoxelColliderData negCol = VoxelColliderBuilder.buildClipped(
+                    original.volume(), original.definition().colliderOptions(),
+                    StructureBlockHooks.colliderHooks(original, original.volume()), negative);
+            final boolean keepPos = posCol.mass() > 0.0 && !posCol.isEmpty();
+            final boolean keepNeg = negCol.mass() > 0.0 && !negCol.isEmpty();
+            if (!keepPos && !keepNeg) {
+                continue;
+            }
+            final List<PhysicsStructure> pieces = new ArrayList<>(2);
+            try {
+                if (keepPos) {
+                    pieces.add(createCutStructure(original, original.definition().withCut(positive)));
+                }
+                if (keepNeg) {
+                    pieces.add(createCutStructure(original, original.definition().withCut(negative)));
+                }
+            } catch (RuntimeException error) {
+                Crythst.LOGGER.warn("Could not cut structure body #{} at portal; keeping original",
+                        original.body().id(), error);
+                for (PhysicsStructure piece : pieces) {
+                    removeStructure(piece);
+                    StructureBlockStates.clear(piece);
+                }
+                continue;
+            }
+            final Vector3d linear = original.body().linearVelocity();
+            final Vector3d angular = original.body().angularVelocity();
+            final double gravityScale = original.body().gravityScale();
+            final Vector3d gravityOverride = original.body().gravityOverride();
+            for (PhysicsStructure piece : pieces) {
+                StructureBlockStates.copy(original, piece);
+                StructureBlockEntityData.put(piece, StructureBlockEntityData.get(original));
+                piece.body().setLinearVelocity(linear);
+                piece.body().setAngularVelocity(angular);
+                piece.body().setGravityScale(gravityScale);
+                if (gravityOverride == null) {
+                    piece.body().clearGravityOverride();
+                } else {
+                    piece.body().setGravityOverride(gravityOverride);
+                }
+                piece.syncRenderPose();
+                piece.body().activate();
+                captureSnapshotNow(piece);
+            }
+            removeStructure(original);
+            StructureBlockStates.clear(original);
+            StructureBlockEntityData.remove(original);
+            created.addAll(pieces);
+        }
+        return List.copyOf(created);
+    }
+
+    private PhysicsStructure createCutStructure(PhysicsStructure original, StructureDef definition) {
+        final PhysicsStructure piece = new PhysicsStructure(world, definition);
+        structures.add(piece);
+        refreshRenderStructures();
+        terrain.ensureNow();
+        return piece;
+    }
+
+    private static boolean intersectsBounds(StructureCut cut, IntBounds3 bounds) {
+        boolean kept = false;
+        boolean rejected = false;
+        for (int i = 0; i < 8; i++) {
+            final double x = (i & 1) == 0 ? bounds.minX() : bounds.maxX();
+            final double y = (i & 2) == 0 ? bounds.minY() : bounds.maxY();
+            final double z = (i & 4) == 0 ? bounds.minZ() : bounds.maxZ();
+            if (cut.keeps(x, y, z)) kept = true; else rejected = true;
+        }
+        return kept && rejected;
     }
 
     public void removeStructure(PhysicsStructure structure) {

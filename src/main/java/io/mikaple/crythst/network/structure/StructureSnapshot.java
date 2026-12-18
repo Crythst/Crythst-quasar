@@ -1,6 +1,7 @@
 package io.mikaple.crythst.network.structure;
 
 import io.mikaple.crythst.math.Transform3d;
+import io.mikaple.crythst.physics.structure.StructureCut;
 import io.mikaple.crythst.physics.voxel.IntBounds3;
 import org.joml.Vector3d;
 
@@ -34,8 +35,15 @@ public record StructureSnapshot(
         double blockScale,
         double massScale,
         double colliderMass,
-        Vector3d centerOfMass
+        Vector3d centerOfMass,
+        StructureCut cut
 ) {
+    public StructureSnapshot(long bodyId, Transform3d pose, IntBounds3 bounds,
+                             int[] palette, int[] cells, double blockScale,
+                             double massScale, double colliderMass, Vector3d centerOfMass) {
+        this(bodyId, pose, bounds, palette, cells, blockScale, massScale,
+                colliderMass, centerOfMass, null);
+    }
     public StructureSnapshot {
         if (bodyId < 0L) {
             throw new IllegalArgumentException("bodyId must be non-negative: " + bodyId);

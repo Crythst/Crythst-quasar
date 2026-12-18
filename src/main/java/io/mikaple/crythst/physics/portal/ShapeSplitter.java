@@ -25,17 +25,17 @@ import java.util.List;
  * Non-polyhedral convex primitives (sphere, capsule, cylinder) are approximated
  * by sample points, so their cut pieces become convex hulls.</p>
  */
-final class ShapeSplitter {
+public final class ShapeSplitter {
     private static final double EPS = 1.0e-6;
     private static final double MIN_VOLUME = 1.0e-9;
 
     private ShapeSplitter() {
     }
 
-    static final class Piece {
-        final PhysicsShape shape;
-        final Vector3d centroid;
-        final double volume;
+    public static final class Piece {
+        public final PhysicsShape shape;
+        public final Vector3d centroid;
+        public final double volume;
 
         Piece(PhysicsShape shape, Vector3d centroid, double volume) {
             this.shape = shape;
@@ -44,11 +44,11 @@ final class ShapeSplitter {
         }
     }
 
-    static final class Split {
-        final Piece positive;
-        final Piece negative;
+    public static final class Split {
+        public final Piece positive;
+        public final Piece negative;
         /** Intersection points lying on the cutting plane, in input local space. */
-        final List<Vector3d> section;
+        public final List<Vector3d> section;
 
         Split(Piece positive, Piece negative, List<Vector3d> section) {
             this.positive = positive;
@@ -78,7 +78,7 @@ final class ShapeSplitter {
      * @return both pieces (either may be null when the shape lies on one side)
      *         and the on-plane crossing points
      */
-    static Split split(PhysicsShape shape, Vector3dc planeOrigin, Vector3dc planeNormal) {
+    public static Split split(PhysicsShape shape, Vector3dc planeOrigin, Vector3dc planeNormal) {
         if (shape instanceof CompoundShape compound) {
             return splitCompound(compound, planeOrigin, planeNormal);
         }
