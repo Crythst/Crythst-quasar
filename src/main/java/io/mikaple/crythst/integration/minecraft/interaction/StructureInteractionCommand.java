@@ -1,9 +1,9 @@
 package io.mikaple.crythst.integration.minecraft.interaction;
 
-import net.minecraft.server.permissions.PermissionCheck;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import io.mikaple.crythst.api.perm.CrythstPermissions;
 import io.mikaple.crythst.integration.minecraft.selection.StructureBlockHitResult;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
@@ -33,16 +33,35 @@ public final class StructureInteractionCommand {
                                 CommandBuildContext buildContext,
                                 Commands.CommandSelection selection) {
         dispatcher.register(Commands.literal("crythstinteraction")
-                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
-                .then(Commands.literal("ray").executes(StructureInteractionCommand::inspect))
-                .then(Commands.literal("mine").executes(StructureInteractionCommand::mine))
-                .then(Commands.literal("place").executes(StructureInteractionCommand::place))
-                .then(Commands.literal("water").executes(StructureInteractionCommand::water)));
+                .then(Commands.literal("ray")
+                        .requires(CrythstPermissions.requireAny(
+                                "crythst.debug", "crythst.debug.interaction",
+                                "crythst.debug.interaction.ray"))
+                        .executes(StructureInteractionCommand::inspect))
+                .then(Commands.literal("mine")
+                        .requires(CrythstPermissions.requireAny(
+                                "crythst.debug", "crythst.debug.interaction",
+                                "crythst.debug.interaction.mine"))
+                        .executes(StructureInteractionCommand::mine))
+                .then(Commands.literal("place")
+                        .requires(CrythstPermissions.requireAny(
+                                "crythst.debug", "crythst.debug.interaction",
+                                "crythst.debug.interaction.place"))
+                        .executes(StructureInteractionCommand::place))
+                .then(Commands.literal("water")
+                        .requires(CrythstPermissions.requireAny(
+                                "crythst.debug", "crythst.debug.interaction",
+                                "crythst.debug.interaction.water"))
+                        .executes(StructureInteractionCommand::water)));
         dispatcher.register(Commands.literal("crythstmine")
-                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
+                .requires(CrythstPermissions.requireAny(
+                        "crythst.debug", "crythst.debug.interaction",
+                        "crythst.debug.interaction.mine"))
                 .executes(StructureInteractionCommand::mine));
         dispatcher.register(Commands.literal("crythstplace")
-                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
+                .requires(CrythstPermissions.requireAny(
+                        "crythst.debug", "crythst.debug.interaction",
+                        "crythst.debug.interaction.place"))
                 .executes(StructureInteractionCommand::place));
     }
 

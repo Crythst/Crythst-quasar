@@ -1,9 +1,9 @@
 package io.mikaple.crythst.integration.fabric;
 
-import net.minecraft.server.permissions.PermissionCheck;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.arguments.DoubleArgument;
 import io.mikaple.crythst.api.CrythstApi;
+import io.mikaple.crythst.api.perm.CrythstPermissions;
 import io.mikaple.crythst.config.CrythstConfig;
 import io.mikaple.crythst.integration.minecraft.LevelPhysics;
 import io.mikaple.crythst.integration.minecraft.MinecraftPhysics;
@@ -44,37 +44,43 @@ public final class CrythstCommand {
                                 net.minecraft.commands.CommandBuildContext buildContext,
                                 Commands.CommandSelection selection) {
         dispatcher.register(Commands.literal("crythst")
-                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
-                .then(Commands.literal("status").executes(CrythstCommand::status))
-                .then(Commands.literal("timing").executes(CrythstCommand::timing))
-                .then(Commands.literal("voiddebug").executes(CrythstCommand::voidDebug))
-                .then(Commands.literal("bodies").executes(CrythstCommand::bodies))
-                .then(Commands.literal("pause").executes(context -> setPaused(context, true)))
-                .then(Commands.literal("resume").executes(context -> setPaused(context, false)))
-                .then(Commands.literal("demo").executes(CrythstCommand::demo))
-                .then(Commands.literal("cube").executes(CrythstCommand::cube))
-                .then(Commands.literal("align").executes(CrythstCommand::align))
-                .then(Commands.literal("unstuck").executes(CrythstCommand::unstuck))
-                .then(Commands.literal("clear").executes(CrythstCommand::clear))
-                .then(Commands.literal("debug").executes(CrythstCommand::toggleDebug))
-                .then(Commands.literal("entitydebug").executes(CrythstCommand::entityDebug))
-                .then(Commands.literal("playergravity")
+                .then(debug(Commands.literal("status"), "status").executes(CrythstCommand::status))
+                .then(debug(Commands.literal("timing"), "timing").executes(CrythstCommand::timing))
+                .then(debug(Commands.literal("voiddebug"), "voiddebug").executes(CrythstCommand::voidDebug))
+                .then(debug(Commands.literal("bodies"), "bodies").executes(CrythstCommand::bodies))
+                .then(debug(Commands.literal("pause"), "pause").executes(context -> setPaused(context, true)))
+                .then(debug(Commands.literal("resume"), "resume").executes(context -> setPaused(context, false)))
+                .then(debug(Commands.literal("demo"), "demo").executes(CrythstCommand::demo))
+                .then(debug(Commands.literal("cube"), "cube").executes(CrythstCommand::cube))
+                .then(debug(Commands.literal("align"), "align").executes(CrythstCommand::align))
+                .then(debug(Commands.literal("unstuck"), "unstuck").executes(CrythstCommand::unstuck))
+                .then(debug(Commands.literal("clear"), "clear").executes(CrythstCommand::clear))
+                .then(debug(Commands.literal("debug"), "debug").executes(CrythstCommand::toggleDebug))
+                .then(debug(Commands.literal("entitydebug"), "entitydebug").executes(CrythstCommand::entityDebug))
+                .then(debug(Commands.literal("playergravity"), "playergravity")
                         .then(Commands.literal("look").executes(CrythstCommand::playerGravityLook))
                         .then(Commands.literal("reset").executes(CrythstCommand::playerGravityReset))
                         .then(Commands.argument("x", DoubleArgument.doubleArg())
                                 .then(Commands.argument("y", DoubleArgument.doubleArg())
                                         .then(Commands.argument("z", DoubleArgument.doubleArg())
                                                 .executes(CrythstCommand::playerGravityFixed)))))
-                .then(Commands.literal("step").executes(context -> step(context, 1))
+                .then(debug(Commands.literal("step"), "step").executes(context -> step(context, 1))
                         .then(Commands.argument("count", DoubleArgument.doubleArg(1.0, 600.0))
                                 .executes(context -> step(context,
                                         (int) DoubleArgument.getDouble(context, "count")))))
-                .then(Commands.literal("gravity")
+                .then(debug(Commands.literal("gravity"), "gravity")
                         .then(Commands.argument("x", DoubleArgument.doubleArg())
                                 .then(Commands.argument("y", DoubleArgument.doubleArg())
                                         .then(Commands.argument("z", DoubleArgument.doubleArg())
                                                 .executes(CrythstCommand::gravity)))))
         );
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> debug(
+            com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> builder,
+            String name) {
+        return builder.requires(CrythstPermissions.requireAny(
+                "crythst.debug", "crythst.debug." + name));
     }
 
     private static int status(com.mojang.brigadier.context.CommandContext<CommandSourceStack> context) {

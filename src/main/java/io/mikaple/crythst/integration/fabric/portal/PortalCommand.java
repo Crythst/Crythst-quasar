@@ -1,11 +1,11 @@
 package io.mikaple.crythst.integration.fabric.portal;
 
-import net.minecraft.server.permissions.PermissionCheck;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.arguments.DoubleArgument;
 import net.minecraft.commands.arguments.LongArgument;
 import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
+import io.mikaple.crythst.api.perm.CrythstPermissions;
 import io.mikaple.crythst.physics.portal.Portal;
 import io.mikaple.crythst.physics.portal.PortalAnchor;
 import io.mikaple.crythst.physics.portal.PortalManager;
@@ -51,10 +51,15 @@ public final class PortalCommand {
                                 CommandBuildContext buildContext,
                                 CommandSelection selection) {
         dispatcher.register(Commands.literal("crythst")
-                .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
                 .then(Commands.literal("portal")
-                        .requires(Commands.hasPermission(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER)))
+                        .requires(CrythstPermissions.requireAny(
+                                "crythst.portal", "crythst.portal.create", "crythst.portal.link",
+                                "crythst.portal.remove", "crythst.portal.move",
+                                "crythst.portal.attach", "crythst.portal.detach",
+                                "crythst.portal.list"))
                         .then(Commands.literal("create")
+                                .requires(CrythstPermissions.requireAny(
+                                        "crythst.portal", "crythst.portal.create"))
                                 .then(Commands.argument("name", StringArgument.word())
                                         .executes(context -> create(context,
                                                 DEFAULT_WIDTH, DEFAULT_HEIGHT))
@@ -69,16 +74,24 @@ public final class PortalCommand {
                                                                 DoubleArgument.getDouble(context, "width"),
                                                                 DoubleArgument.getDouble(context, "height")))))))
                         .then(Commands.literal("link")
+                                .requires(CrythstPermissions.requireAny(
+                                        "crythst.portal", "crythst.portal.link"))
                                 .then(Commands.argument("first", StringArgument.word())
                                         .then(Commands.argument("second", StringArgument.word())
                                                 .executes(PortalCommand::link))))
                         .then(Commands.literal("remove")
+                                .requires(CrythstPermissions.requireAny(
+                                        "crythst.portal", "crythst.portal.remove"))
                                 .then(Commands.argument("name", StringArgument.word())
                                         .executes(PortalCommand::remove)))
                         .then(Commands.literal("move")
+                                .requires(CrythstPermissions.requireAny(
+                                        "crythst.portal", "crythst.portal.move"))
                                 .then(Commands.argument("name", StringArgument.word())
                                         .executes(PortalCommand::move)))
                         .then(Commands.literal("attach")
+                                .requires(CrythstPermissions.requireAny(
+                                        "crythst.portal", "crythst.portal.attach"))
                                 .then(Commands.argument("name", StringArgument.word())
                                         .executes(context -> attach(context, 0L))
                                         .then(Commands.argument("bodyId",
@@ -86,9 +99,13 @@ public final class PortalCommand {
                                                 .executes(context -> attach(context,
                                                         LongArgument.getLong(context, "bodyId"))))))
                         .then(Commands.literal("detach")
+                                .requires(CrythstPermissions.requireAny(
+                                        "crythst.portal", "crythst.portal.detach"))
                                 .then(Commands.argument("name", StringArgument.word())
                                         .executes(PortalCommand::detach)))
                         .then(Commands.literal("list")
+                                .requires(CrythstPermissions.requireAny(
+                                        "crythst.portal", "crythst.portal.list"))
                                 .executes(PortalCommand::list))));
     }
 
